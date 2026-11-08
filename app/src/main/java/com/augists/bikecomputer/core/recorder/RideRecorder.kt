@@ -8,7 +8,7 @@ import com.augists.bikecomputer.core.model.RideResult
 import com.augists.bikecomputer.core.model.RideSnapshot
 import com.augists.bikecomputer.core.model.TrackSample
 
-enum class RecorderEvent { AUTO_PAUSED, AUTO_RESUMED }
+enum class RecorderEvent { AUTO_PAUSED, AUTO_RESUMED, AUTO_LAP }
 
 /**
  * 骑行记录核心：只做纯计算，不碰 Android API、不碰数据库。
@@ -134,6 +134,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
             }
             if (speedMps > maxSpeedMps) maxSpeedMps = speedMps
             if (speedMps > lapMaxSpeed) lapMaxSpeed = speedMps
+            maybeAutoLap(elapsedMs, events)
         }
 
         // 自动暂停/恢复需要在 RECORDING 与 PAUSED 两种状态下都被驱动
@@ -164,13 +165,15 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         if (phase != RidePhase.RECORDING && phase != RidePhase.PAUSED) return emptyList()
         val dt = (elapsedMs - lastTickMs).coerceIn(0L, 5_000L)
         lastTickMs = elapsedMs
+        val events = mutableListOf<RecorderEvent>()
         if (phase == RidePhase.RECORDING) {
             movingMs += dt
             if (speedMps > 0.5) {
                 caloriesKcal += Geo.metForSpeed(speedMps) * 3.5 * config.weightKg / 200.0 * (dt / 60_000.0)
             }
+            maybeAutoLap(elapsedMs, events)
         }
-        return emptyList()
+        return events
     }
 
     fun pause(elapsedMs: Long) {
@@ -272,6 +275,18 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────
+
+    /** 按距离或时间自动切圈，两者都配了就以先到的为准。 */
+    private fun maybeAutoLap(elapsedMs: Long, events: MutableList<RecorderEvent>) {
+        val byDistance = config.autoLapEveryMeters > 0 &&
+            distanceM - lapStartDistance >= config.autoLapEveryMeters
+        val byTime = config.autoLapEveryMs > 0 &&
+            elapsedMs - lapStartElapsed >= config.autoLapEveryMs
+        if (byDistance || byTime) {
+            newLap(elapsedMs)
+            events += RecorderEvent.AUTO_LAP
+        }
+    }
 
     private fun pushSpeed(value: Double) {
         speedWindow.addLast(value)

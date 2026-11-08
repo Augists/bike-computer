@@ -28,4 +28,8 @@ data class RideConfig(
     val ascentThresholdM: Double = 3.0,
     /** 计算坡度用的距离窗口 */
     val gradeWindowM: Double = 100.0,
+    /** 自动计圈：每多少米切一圈，0 表示关闭 */
+    val autoLapEveryMeters: Double = 0.0,
+    /** 自动计圈：每多少毫秒切一圈，0 表示关闭 */
+    val autoLapEveryMs: Long = 0L,
 )

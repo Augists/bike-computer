@@ -216,4 +216,64 @@ class RideRecorderTest {
         assertEquals(0L, snapshot.elapsedMs)
         assertEquals(RidePhase.IDLE, recorder.phase)
     }
+
+    @Test
+    fun `按距离自动计圈`() {
+        val recorder = RideRecorder(RideConfig(autoLapEveryMeters = 20.0))
+            .also { it.start(baseWall, 0L) }
+        var lat = baseLat
+        var t = 0L
+        repeat(10) {
+            recorder.onFix(fix(lat, baseLon, 5.0, t), t)
+            recorder.onTick(t)
+            lat += degForMeters(5.0)
+            t += 1000
+        }
+        // 每 20 米一圈，总共骑了约 45 米
+        assertEquals(2, recorder.completedLaps.size)
+        assertEquals(3, recorder.snapshot(t).lapCount)
+    }
+
+    @Test
+    fun `按时间自动计圈`() {
+        val recorder = RideRecorder(RideConfig(autoLapEveryMs = 5_000L))
+            .also { it.start(baseWall, 0L) }
+        var t = 0L
+        repeat(12) {
+            t = it * 1000L
+            recorder.onFix(fix(baseLat, baseLon, 5.0, t), t)
+            recorder.onTick(t)
+        }
+        assertTrue("laps=${recorder.completedLaps.size}", recorder.completedLaps.size >= 2)
+    }
+
+    @Test
+    fun `默认不自动计圈`() {
+        val recorder = started()
+        var lat = baseLat
+        var t = 0L
+        repeat(30) {
+            recorder.onFix(fix(lat, baseLon, 5.0, t), t)
+            recorder.onTick(t)
+            lat += degForMeters(5.0)
+            t += 1000
+        }
+        assertTrue(recorder.completedLaps.isEmpty())
+    }
+
+    @Test
+    fun `自动计圈的圈距离等于设定值`() {
+        val recorder = RideRecorder(RideConfig(autoLapEveryMeters = 100.0))
+            .also { it.start(baseWall, 0L) }
+        var lat = baseLat
+        var t = 0L
+        repeat(40) {
+            recorder.onFix(fix(lat, baseLon, 5.0, t), t)
+            recorder.onTick(t)
+            lat += degForMeters(5.0)
+            t += 1000
+        }
+        assertEquals(1, recorder.completedLaps.size)
+        assertEquals(100.0, recorder.completedLaps.first().distanceM, 6.0)
+    }
 }

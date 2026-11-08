@@ -104,6 +104,7 @@ class RecordingController private constructor(private val app: Context) {
                 RideConfig(
                     weightKg = settings.weightKg,
                     autoPauseEnabled = settings.autoPause,
+                    autoLapEveryMeters = settings.autoLapKm * 1000.0,
                 ),
             )
             val nowElapsed = SystemClock.elapsedRealtime()

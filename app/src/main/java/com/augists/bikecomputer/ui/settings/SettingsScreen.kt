@@ -1,8 +1,10 @@
 package com.augists.bikecomputer.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,6 +83,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                     onCheckedChange = { scope.launch { repository.setKeepScreenOn(it) } },
                 )
             }
+
+            Spacer(Modifier.height(16.dp))
+            AutoLapCard(
+                current = settings.autoLapKm,
+                onSelect = { scope.launch { repository.setAutoLapKm(it) } },
+            )
 
             Spacer(Modifier.height(16.dp))
             WeightCard(
@@ -163,6 +171,53 @@ private fun SwitchRow(
                 uncheckedTrackColor = Color(0xFF2A3640),
             ),
         )
+    }
+}
+
+@Composable
+private fun AutoLapCard(current: Int, onSelect: (Int) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceDark)
+            .padding(16.dp),
+    ) {
+        Text(text = "自动计圈", color = TextPrimary, fontSize = 15.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "每骑到这个距离自动切分一圈",
+            color = TextSecondary,
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0, 1, 2, 5, 10).forEach { km ->
+                val selected = current == km
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) Accent.copy(alpha = 0.18f) else Color(0xFF1A222A),
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) Accent else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onSelect(km) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (km == 0) "关闭" else "${km}km",
+                        color = if (selected) Accent else TextSecondary,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        }
     }
 }
 
