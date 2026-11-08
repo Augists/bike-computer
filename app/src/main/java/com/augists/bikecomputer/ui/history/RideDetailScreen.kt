@@ -1,0 +1,278 @@
+package com.augists.bikecomputer.ui.history
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.augists.bikecomputer.R
+import com.augists.bikecomputer.core.data.AppDatabase
+import com.augists.bikecomputer.core.data.LapEntity
+import com.augists.bikecomputer.core.data.TrackPointEntity
+import com.augists.bikecomputer.core.export.GpxExport
+import com.augists.bikecomputer.core.format.Formatters
+import com.augists.bikecomputer.ui.theme.Accent
+import com.augists.bikecomputer.ui.theme.LabelStyle
+import com.augists.bikecomputer.ui.theme.SurfaceDark
+import com.augists.bikecomputer.ui.theme.TextPrimary
+import com.augists.bikecomputer.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val dao = remember { AppDatabase.get(context).rideDao() }
+    val scope = rememberCoroutineScope()
+
+    val ride by dao.observeRide(rideId).collectAsStateWithLifecycle(initialValue = null)
+    val points by dao.observePoints(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val laps by dao.observeLaps(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenHeader(title = ride?.name?.ifEmpty { "骑行详情" } ?: "骑行详情", onBack = onBack)
+
+        val current = ride
+        if (current == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(text = "记录不存在", color = TextSecondary)
+            }
+            return@Column
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(
+                text = Formatters.rideSubtitle(current.startedAtMs),
+                style = LabelStyle,
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = Formatters.distance(current.distanceM),
+                    color = TextPrimary,
+                    fontSize = 56.sp,
+                    fontWeight = FontWeight.Light,
+                )
+                Text(
+                    text = "km",
+                    style = LabelStyle,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 12.dp),
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+
+            StatsGrid(current.movingMs, current.elapsedMs, current.avgMovingSpeedMps, current.maxSpeedMps, current.ascentM, current.caloriesKcal)
+
+            Spacer(Modifier.height(20.dp))
+            if (points.size > 1) {
+                SpeedChartCard(points)
+                Spacer(Modifier.height(20.dp))
+            }
+
+            if (laps.isNotEmpty()) {
+                LapList(laps)
+                Spacer(Modifier.height(20.dp))
+            }
+
+            ExportButton(
+                onExport = {
+                    scope.launch {
+                        val file = withContext(Dispatchers.IO) {
+                            GpxExport.buildFile(context, current, points)
+                        }
+                        GpxExport.share(context, file)
+                    }
+                },
+            )
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatsGrid(
+    movingMs: Long,
+    elapsedMs: Long,
+    avgSpeedMps: Double,
+    maxSpeedMps: Double,
+    ascentM: Double,
+    caloriesKcal: Double,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        StatBox("移动时间", Formatters.duration(movingMs), Modifier.weight(1f))
+        StatBox("总时间", Formatters.duration(elapsedMs), Modifier.weight(1f))
+        StatBox("均速", "${Formatters.speed(avgSpeedMps)}", Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        StatBox("最大速度", "${Formatters.speed(maxSpeedMps)} km/h", Modifier.weight(1f))
+        StatBox("爬升", "${Formatters.elevation(ascentM)} m", Modifier.weight(1f))
+        StatBox("消耗", "${Formatters.calories(caloriesKcal)} kcal", Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun StatBox(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceDark)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Text(text = label, style = LabelStyle, fontSize = 11.sp)
+        Spacer(Modifier.height(6.dp))
+        Text(text = value, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun SpeedChartCard(points: List<TrackPointEntity>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceDark)
+            .padding(16.dp),
+    ) {
+        Text(text = "速度曲线", style = LabelStyle)
+        Spacer(Modifier.height(12.dp))
+        Canvas(modifier = Modifier.fillMaxWidth().height(140.dp)) {
+            val sampled = downsample(points, 400)
+            if (sampled.size < 2) return@Canvas
+            val maxSpeed = sampled.maxOf { it.speedMps }.coerceAtLeast(1.0).toFloat()
+            val startMs = sampled.first().elapsedMs
+            val spanMs = (sampled.last().elapsedMs - startMs).coerceAtLeast(1L).toFloat()
+
+            val path = Path()
+            sampled.forEachIndexed { index, p ->
+                val x = (p.elapsedMs - startMs) / spanMs * size.width
+                val y = size.height - (p.speedMps.toFloat() / maxSpeed) * size.height * 0.92f
+                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path = path, color = Accent, style = Stroke(width = 3f))
+
+            // 基线
+            drawLine(
+                color = Color_Guideline,
+                start = Offset(0f, size.height),
+                end = Offset(size.width, size.height),
+                strokeWidth = 1f,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("0:00", style = LabelStyle.copy(fontSize = 10.sp))
+            Text(
+                Formatters.duration(points.last().elapsedMs),
+                style = LabelStyle.copy(fontSize = 10.sp),
+            )
+        }
+    }
+}
+
+private val Color_Guideline = androidx.compose.ui.graphics.Color(0x33FFFFFF)
+
+private fun downsample(points: List<TrackPointEntity>, target: Int): List<TrackPointEntity> {
+    if (points.size <= target) return points
+    val step = points.size.toFloat() / target
+    return (0 until target).map { i -> points[(i * step).toInt().coerceAtMost(points.lastIndex)] }
+}
+
+@Composable
+private fun LapList(laps: List<LapEntity>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceDark)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(text = "分段", style = LabelStyle)
+        Spacer(Modifier.height(8.dp))
+        laps.forEach { lap ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "第 ${lap.lapIndex} 圈",
+                    color = TextSecondary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${Formatters.distance(lap.distanceM)} km",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = Formatters.duration(lap.durationMs),
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${Formatters.speed(lap.avgSpeedMps)} km/h",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportButton(onExport: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Accent.copy(alpha = 0.12f))
+            .clickable(onClick = onExport)
+            .padding(vertical = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.export_gpx),
+            color = Accent,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}

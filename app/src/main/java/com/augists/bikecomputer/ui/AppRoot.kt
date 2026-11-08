@@ -1,0 +1,63 @@
+package com.augists.bikecomputer.ui
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.augists.bikecomputer.ui.history.HistoryScreen
+import com.augists.bikecomputer.ui.history.RideDetailScreen
+import com.augists.bikecomputer.ui.record.RecordScreen
+import com.augists.bikecomputer.ui.settings.SettingsScreen
+import com.augists.bikecomputer.ui.theme.Bg
+import com.augists.bikecomputer.ui.theme.BikeComputerTheme
+
+object Routes {
+    const val RECORD = "record"
+    const val HISTORY = "history"
+    const val SETTINGS = "settings"
+    const val RIDE_DETAIL = "ride/{rideId}"
+
+    fun rideDetail(rideId: String) = "ride/$rideId"
+}
+
+@Composable
+fun AppRoot() {
+    BikeComputerTheme {
+        val navController = rememberNavController()
+        Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = Routes.RECORD,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding(),
+            ) {
+                composable(Routes.RECORD) {
+                    RecordScreen(
+                        onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    )
+                }
+                composable(Routes.HISTORY) {
+                    HistoryScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenRide = { id -> navController.navigate(Routes.rideDetail(id)) },
+                    )
+                }
+                composable(Routes.RIDE_DETAIL) { entry ->
+                    RideDetailScreen(
+                        rideId = entry.arguments?.getString("rideId").orEmpty(),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(onBack = { navController.popBackStack() })
+                }
+            }
+        }
+    }
+}
