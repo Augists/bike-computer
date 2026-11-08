@@ -1,0 +1,219 @@
+package com.augists.bikecomputer.core.recorder
+
+import com.augists.bikecomputer.core.model.LocationFix
+import com.augists.bikecomputer.core.model.RidePhase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 记录核心的行为测试：全部用单调时钟驱动，不依赖 Android 运行时。
+ */
+class RideRecorderTest {
+
+    private val baseLat = 39.9
+    private val baseLon = 116.4
+    private val baseWall = 1_700_000_000_000L
+
+    /** 纬度方向 1 米对应的度数，用来构造"每秒前进 N 米"的测试轨迹 */
+    private fun degForMeters(meters: Double): Double = meters / 111_195.0
+
+    private fun fix(
+        lat: Double,
+        lon: Double,
+        speedMps: Double,
+        elapsedMs: Long,
+        accuracy: Float = 5f,
+        altitude: Double = 50.0,
+    ) = LocationFix(
+        lat = lat,
+        lon = lon,
+        altitudeM = altitude,
+        speedMps = speedMps,
+        bearingDeg = 0f,
+        accuracyM = accuracy,
+        hasSpeed = true,
+        wallMs = baseWall + elapsedMs,
+    )
+
+    private fun started(config: RideConfig = RideConfig()): RideRecorder =
+        RideRecorder(config).also { it.start(baseWall, 0L) }
+
+    @Test
+    fun `匀速直行时累计距离`() {
+        val recorder = started()
+        val step = degForMeters(5.0)
+        var lat = baseLat
+        for (i in 0..10) {
+            val t = i * 1000L
+            recorder.onFix(fix(lat, baseLon, 5.0, t), t)
+            recorder.onTick(t)
+            lat += step
+        }
+        // 10 步 × 5 米
+        assertEquals(50.0, recorder.currentDistanceM, 1.5)
+    }
+
+    @Test
+    fun `精度过差的定位点被丢弃`() {
+        val recorder = started()
+        recorder.onFix(fix(baseLat, baseLon, 5.0, 0L), 0L)
+        recorder.onFix(
+            fix(baseLat + degForMeters(5.0), baseLon, 5.0, 1000L, accuracy = 60f),
+            1000L,
+        )
+        assertEquals(0.0, recorder.currentDistanceM, 0.001)
+    }
+
+    @Test
+    fun `低速持续五秒后自动暂停`() {
+        val recorder = started()
+        for (i in 0..6) {
+            val t = i * 1000L
+            recorder.onFix(fix(baseLat, baseLon, 0.2, t), t)
+            recorder.onTick(t)
+        }
+        assertEquals(RidePhase.PAUSED, recorder.phase)
+    }
+
+    @Test
+    fun `重新加速三秒后自动恢复`() {
+        val recorder = started()
+        var t = 0L
+        for (i in 0..6) {
+            t = i * 1000L
+            recorder.onFix(fix(baseLat, baseLon, 0.2, t), t)
+            recorder.onTick(t)
+        }
+        assertEquals(RidePhase.PAUSED, recorder.phase)
+
+        var lat = baseLat
+        repeat(4) {
+            t += 1000
+            lat += degForMeters(5.0)
+            recorder.onFix(fix(lat, baseLon, 6.0, t), t)
+            recorder.onTick(t)
+        }
+        assertEquals(RidePhase.RECORDING, recorder.phase)
+    }
+
+    @Test
+    fun `手动暂停不会被自动恢复`() {
+        val recorder = started()
+        recorder.onFix(fix(baseLat, baseLon, 5.0, 0L), 0L)
+        recorder.pause(1000L)
+
+        var t = 1000L
+        var lat = baseLat
+        repeat(6) {
+            t += 1000
+            lat += degForMeters(6.0)
+            recorder.onFix(fix(lat, baseLon, 6.0, t), t)
+            recorder.onTick(t)
+        }
+        assertEquals(RidePhase.PAUSED, recorder.phase)
+    }
+
+    @Test
+    fun `暂停期间不累计距离`() {
+        val recorder = started()
+        recorder.onFix(fix(baseLat, baseLon, 5.0, 0L), 0L)
+        recorder.pause(1000L)
+
+        recorder.onFix(fix(baseLat + degForMeters(50.0), baseLon, 5.0, 2000L), 2000L)
+        assertEquals(0.0, recorder.currentDistanceM, 0.001)
+
+        // 恢复后的第一个点重建基线，不计距离
+        recorder.resume(3000L)
+        recorder.onFix(fix(baseLat + degForMeters(60.0), baseLon, 5.0, 4000L), 4000L)
+        assertEquals(0.0, recorder.currentDistanceM, 0.001)
+
+        recorder.onFix(fix(baseLat + degForMeters(65.0), baseLon, 5.0, 5000L), 5000L)
+        assertEquals(5.0, recorder.currentDistanceM, 0.5)
+    }
+
+    @Test
+    fun `计圈按距离切分`() {
+        val recorder = started()
+        val step = degForMeters(5.0)
+        var lat = baseLat
+        var t = 0L
+        repeat(5) {
+            recorder.onFix(fix(lat, baseLon, 5.0, t), t)
+            lat += step
+            t += 1000
+        }
+        val lap = recorder.newLap(t)
+        assertEquals(1, lap.index)
+        assertTrue("distance=${lap.distanceM}", lap.distanceM > 15.0)
+        assertEquals(2, recorder.snapshot(t).lapCount)
+    }
+
+    @Test
+    fun `爬升按三米阈值累计`() {
+        val recorder = started()
+        var lat = baseLat
+        var t = 0L
+        var altitude = 100.0
+        repeat(20) {
+            recorder.onFix(fix(lat, baseLon, 3.0, t, altitude = altitude), t)
+            lat += degForMeters(3.0)
+            altitude += 5.0
+            t += 1000
+        }
+        assertTrue("ascent=${recorder.snapshot(t).ascentM}", recorder.snapshot(t).ascentM > 20.0)
+    }
+
+    @Test
+    fun `速度尖刺不会污染最大速度`() {
+        val recorder = started()
+        recorder.onFix(fix(baseLat, baseLon, 5.0, 0L), 0L)
+        recorder.onFix(fix(baseLat + degForMeters(5.0), baseLon, 80.0, 1000L), 1000L)
+        assertTrue(recorder.snapshot(1000L).maxSpeedMps <= 27.78 + 0.01)
+    }
+
+    @Test
+    fun `结束时生成结果和尾圈`() {
+        val recorder = started()
+        val step = degForMeters(5.0)
+        var lat = baseLat
+        var t = 0L
+        repeat(11) {
+            recorder.onFix(fix(lat, baseLon, 5.0, t), t)
+            recorder.onTick(t)
+            lat += step
+            t += 1000
+        }
+        val result = recorder.finish(t)
+        assertEquals(RidePhase.FINISHED, recorder.phase)
+        assertEquals(1, result.laps.size)
+        assertTrue("distance=${result.distanceM}", result.distanceM > 40.0)
+        assertEquals(result.distanceM / (t / 1000.0), result.avgSpeedMps, 0.01)
+    }
+
+    @Test
+    fun `平均速度按移动时间计算`() {
+        val recorder = started()
+        val step = degForMeters(5.0)
+        var lat = baseLat
+        var t = 0L
+        repeat(10) {
+            recorder.onFix(fix(lat, baseLon, 5.0, t), t)
+            recorder.onTick(t)
+            lat += step
+            t += 1000
+        }
+        val snapshot = recorder.snapshot(t)
+        assertTrue("avg=${snapshot.avgMovingSpeedMps}", snapshot.avgMovingSpeedMps > 4.0)
+        assertTrue("avg=${snapshot.avgMovingSpeedMps}", snapshot.avgMovingSpeedMps < 7.0)
+    }
+
+    @Test
+    fun `未开始时快照为空`() {
+        val recorder = RideRecorder()
+        val snapshot = recorder.snapshot(10_000L)
+        assertEquals(0.0, snapshot.distanceM, 0.0)
+        assertEquals(0L, snapshot.elapsedMs)
+        assertEquals(RidePhase.IDLE, recorder.phase)
+    }
+}
