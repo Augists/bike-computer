@@ -1,0 +1,55 @@
+package com.augists.bikecomputer.core.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "rides")
+data class RideEntity(
+    @PrimaryKey val id: String,
+    val startedAtMs: Long,
+    /** 0 表示仍在进行中 / 意外中断，启动时会做恢复处理 */
+    val endedAtMs: Long = 0L,
+    val distanceM: Double = 0.0,
+    val movingMs: Long = 0L,
+    val elapsedMs: Long = 0L,
+    val ascentM: Double = 0.0,
+    val descentM: Double = 0.0,
+    val avgSpeedMps: Double = 0.0,
+    val maxSpeedMps: Double = 0.0,
+    val avgMovingSpeedMps: Double = 0.0,
+    val caloriesKcal: Double = 0.0,
+    val name: String = "",
+    val finished: Boolean = false,
+)
+
+@Entity(
+    tableName = "track_points",
+    primaryKeys = ["rideId", "seq"],
+    indices = [Index("rideId")],
+)
+data class TrackPointEntity(
+    val rideId: String,
+    val seq: Int,
+    val wallMs: Long,
+    val elapsedMs: Long,
+    val lat: Double,
+    val lon: Double,
+    val altitudeM: Double,
+    val speedMps: Double,
+    val bearingDeg: Float,
+    val accuracyM: Float,
+)
+
+@Entity(
+    tableName = "laps",
+    primaryKeys = ["rideId", "lapIndex"],
+)
+data class LapEntity(
+    val rideId: String,
+    val lapIndex: Int,
+    val distanceM: Double,
+    val durationMs: Long,
+    val avgSpeedMps: Double,
+    val maxSpeedMps: Double,
+)
