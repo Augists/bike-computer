@@ -40,6 +40,7 @@ fun AppRoot() {
                     RecordScreen(
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenRideDetail = { id -> navController.navigate(Routes.rideDetail(id)) },
                     )
                 }
                 composable(Routes.HISTORY) {

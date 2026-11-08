@@ -40,6 +40,8 @@ data class UiRideState(
     val gps: GpsStatus = GpsStatus(),
     val laps: List<LapRecord> = emptyList(),
     val startedAtMs: Long? = null,
+    /** 刚结束的骑行 id，用于结束后跳转到详情页 */
+    val lastFinishedRideId: String? = null,
 )
 
 /**
@@ -187,8 +189,25 @@ class RecordingController private constructor(private val app: Context) {
             }
             rideId = null
             recorder.reset()
-            _state.value = UiRideState()
+            _state.value = UiRideState(
+                gps = locationSource.status.value,
+                lastFinishedRideId = id,
+            )
         }
+    }
+
+    /**
+     * 未开始骑行时也监听定位，让用户在上车前就能看到 GPS 信号是否就绪。
+     * 已经是记录状态时什么都不做。
+     */
+    fun startGpsPreview() {
+        if (isRecording) return
+        locationSource.start()
+    }
+
+    fun stopGpsPreview() {
+        if (isRecording) return
+        locationSource.stop()
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────

@@ -63,7 +63,6 @@ import com.augists.bikecomputer.ui.theme.Accent
 import com.augists.bikecomputer.ui.theme.Amber
 import com.augists.bikecomputer.ui.theme.Bg
 import com.augists.bikecomputer.ui.theme.HudNumber
-import com.augists.bikecomputer.ui.theme.HudNumberMedium
 import com.augists.bikecomputer.ui.theme.LabelStyle
 import com.augists.bikecomputer.ui.theme.SurfaceElevated
 import com.augists.bikecomputer.ui.theme.TextPrimary
@@ -73,6 +72,7 @@ import com.augists.bikecomputer.ui.theme.TextSecondary
 fun RecordScreen(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenRideDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val controller = remember { RecordingController.get(context) }
@@ -82,6 +82,12 @@ fun RecordScreen(
 
     var locked by rememberSaveable { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
 
     val startRide: () -> Unit = {
         ContextCompat.startForegroundService(
@@ -94,7 +100,9 @@ fun RecordScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
-        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) startRide()
+        hasLocationPermission =
+            result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        if (hasLocationPermission) startRide()
     }
 
     val ensurePermissionAndStart: () -> Unit = {
@@ -119,13 +127,24 @@ fun RecordScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    // 开始记录后自动上锁，防止雨水 / 手套误触
+    // 未开始时也监听 GPS，让用户出发前就知道信号好不好
+    DisposableEffect(hasLocationPermission, state.phase) {
+        val previewing = hasLocationPermission && state.phase == RidePhase.IDLE
+        if (previewing) controller.startGpsPreview()
+        onDispose { if (previewing) controller.stopGpsPreview() }
+    }
+
+    // 只在"第一次开始"时自动上锁；暂停后继续不重新上锁
+    var lastPhase by remember { mutableStateOf(RidePhase.IDLE) }
     LaunchedEffect(state.phase) {
-        when (state.phase) {
-            RidePhase.RECORDING -> locked = true
-            RidePhase.IDLE -> locked = false
-            else -> Unit
-        }
+        if (state.phase == RidePhase.RECORDING && lastPhase == RidePhase.IDLE) locked = true
+        if (state.phase == RidePhase.IDLE) locked = false
+        lastPhase = state.phase
+    }
+
+    // 结束后自动进入详情页，能马上看到这次骑行的结果
+    LaunchedEffect(state.lastFinishedRideId) {
+        state.lastFinishedRideId?.let(onOpenRideDetail)
     }
 
     Box(
@@ -267,7 +286,7 @@ private fun RidingContent(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            StatusRow(state = state, imperial = imperial)
+            StatusRow(state = state)
             val pagerState = rememberPagerState(pageCount = { 2 })
             HorizontalPager(
                 state = pagerState,
@@ -278,10 +297,16 @@ private fun RidingContent(
                     else -> DetailPage(state.snapshot, imperial)
                 }
             }
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                PageDots(count = 2, current = pagerState.currentPage)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 20.dp),
+                    .padding(bottom = 20.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -307,7 +332,7 @@ private fun RidingContent(
 }
 
 @Composable
-private fun StatusRow(state: UiRideState, imperial: Boolean) {
+private fun StatusRow(state: UiRideState) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -325,6 +350,14 @@ private fun StatusRow(state: UiRideState, imperial: Boolean) {
             style = LabelStyle,
             color = if (state.phase == RidePhase.PAUSED) Amber else TextSecondary,
         )
+        if (state.snapshot.lapCount > 1) {
+            Spacer(Modifier.size(10.dp))
+            Text(
+                text = "第 ${state.snapshot.lapCount} 圈",
+                style = LabelStyle,
+                color = Amber,
+            )
+        }
         Spacer(Modifier.weight(1f))
         Text(
             text = Formatters.duration(state.snapshot.elapsedMs),
