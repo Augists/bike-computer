@@ -46,4 +46,57 @@
 
 ## 当前进度
 
-规划阶段完成，尚未写代码。下一步：**M0 工程骨架**（Compose 外壳 + 状态机 + 假数据表盘）。
+**v0.1.0 · M0 + M1 已完成**（构建通过、27 个单元测试通过）
+
+已实现：
+
+- 骑行记录核心：1 Hz GPS 采集、距离、速度、移动时间、爬升、坡度、卡路里
+- 自动暂停 / 自动恢复（带滞回，手动暂停不会被自动恢复）
+- 计圈（手动）
+- 前台服务 + 通知栏控制（暂停 / 计圈 / 结束）
+- 进程被杀后自动恢复上次骑行
+- 表盘：两页可滑动、大字号等宽数字、GPS 信号格、锁屏防误触
+- 历史列表 + 详情（速度曲线、分段、统计）
+- GPX 导出（系统分享，可直接导入 Strava）
+- 设置：英制单位、体重、自动暂停、屏幕常亮
+
+尚未实现：地图、路线跟随、目的地导航、传感器。见 [路线图](docs/01-product-plan.md#5-里程碑与验收标准)。
+
+---
+
+## 构建
+
+需要 JDK 17+ 与 Android SDK（compileSdk 35）。
+
+```bash
+# 调试包
+./gradlew :app:assembleDebug
+# 输出：app/build/outputs/apk/debug/app-debug.apk
+
+# 单元测试
+./gradlew :app:testDebugUnitTest
+```
+
+`local.properties` 需要指向本机 SDK：
+
+```properties
+sdk.dir=C\:\\path\\to\\Android\\Sdk
+```
+
+## 安装到手机
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+首次启动需要授予定位权限；Android 13+ 还会请求通知权限（用于骑行中的常驻通知）。
+
+## 目录
+
+```
+app/src/main/java/com/augists/bikecomputer/
+├── core/       模型、地理计算、记录引擎、数据库、导出（纯逻辑，可单元测试）
+├── service/    前台服务与会话管理
+└── ui/         表盘、历史、详情、设置
+```
+
