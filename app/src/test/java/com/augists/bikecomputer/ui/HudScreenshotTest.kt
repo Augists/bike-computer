@@ -1,0 +1,162 @@
+package com.augists.bikecomputer.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import com.augists.bikecomputer.core.model.GpsStatus
+import com.augists.bikecomputer.core.model.RidePhase
+import com.augists.bikecomputer.core.model.RideSnapshot
+import com.augists.bikecomputer.service.UiRideState
+import com.augists.bikecomputer.ui.record.IdleContent
+import com.augists.bikecomputer.ui.record.RidingContent
+import com.augists.bikecomputer.ui.theme.BikeComputerTheme
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * 在 JVM 上用 Robolectric 真实渲染 Compose 界面并导出 PNG。
+ *
+ * 刻意不使用 Compose 测试规则：它在 Robolectric 下依赖 Espresso 空闲检测，
+ * 遇到持续动画时会一直等不到 idle。这里直接构建 Activity、手动测量布局、
+ * 把 decorView 画进 Bitmap，行为可控且不依赖真机。
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+class HudScreenshotTest {
+
+    private val outDir = File("build/screenshots").apply { mkdirs() }
+
+    private fun render(name: String, content: @Composable () -> Unit) {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setContent { BikeComputerTheme { content() } }
+
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        repeat(3) { mainLooper.idle() }
+
+        val metrics = activity.resources.displayMetrics
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        val decor = activity.window.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        decor.layout(0, 0, width, height)
+        mainLooper.idle()
+
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        decor.draw(Canvas(bitmap))
+
+        val file = File(outDir, name)
+        FileOutputStream(file).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bitmap.recycle()
+
+        assertTrue("截图文件未生成: $name", file.exists() && file.length() > 1000)
+        activity.finish()
+    }
+
+    private val gpsReady = GpsStatus(satellites = 12, usedInFix = 9, hasFix = true)
+
+    private val runningSnapshot = RideSnapshot(
+        distanceM = 12_480.0,
+        elapsedMs = 31 * 60_000L + 12_000L,
+        movingMs = 28 * 60_000L,
+        ascentM = 186.0,
+        descentM = 120.0,
+        speedMps = 7.2,
+        maxSpeedMps = 12.4,
+        avgSpeedMps = 6.9,
+        avgMovingSpeedMps = 7.4,
+        altitudeM = 58.0,
+        gradePercent = 2.4,
+        caloriesKcal = 312.0,
+        lapCount = 2,
+    )
+
+    @Test
+    fun idle() {
+        render("01-idle.png") {
+            IdleContent(
+                gps = gpsReady,
+                onStart = {},
+                onHistory = {},
+                onSettings = {},
+            )
+        }
+    }
+
+    @Test
+    fun recording() {
+        render("02-recording.png") {
+            RidingContent(
+                state = UiRideState(
+                    phase = RidePhase.RECORDING,
+                    snapshot = runningSnapshot,
+                    gps = gpsReady,
+                ),
+                imperial = false,
+                locked = false,
+                onUnlock = {},
+                onPause = {},
+                onResume = {},
+                onLap = {},
+                onStop = {},
+            )
+        }
+    }
+
+    @Test
+    fun paused() {
+        render("03-paused.png") {
+            RidingContent(
+                state = UiRideState(
+                    phase = RidePhase.PAUSED,
+                    snapshot = runningSnapshot.copy(speedMps = 0.0),
+                    gps = gpsReady,
+                ),
+                imperial = false,
+                locked = false,
+                onUnlock = {},
+                onPause = {},
+                onResume = {},
+                onLap = {},
+                onStop = {},
+            )
+        }
+    }
+
+    @Test
+    fun locked() {
+        render("04-locked.png") {
+            RidingContent(
+                state = UiRideState(
+                    phase = RidePhase.RECORDING,
+                    snapshot = runningSnapshot,
+                    gps = gpsReady,
+                ),
+                imperial = false,
+                locked = true,
+                onUnlock = {},
+                onPause = {},
+                onResume = {},
+                onLap = {},
+                onStop = {},
+            )
+        }
+    }
+}

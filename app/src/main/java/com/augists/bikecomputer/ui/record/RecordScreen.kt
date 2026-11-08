@@ -100,8 +100,7 @@ fun RecordScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
-        hasLocationPermission =
-            result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        hasLocationPermission = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
         if (hasLocationPermission) startRide()
     }
 
@@ -196,7 +195,7 @@ fun RecordScreen(
 // ── 未开始 ──────────────────────────────────────────────────────────────
 
 @Composable
-private fun IdleContent(
+internal fun IdleContent(
     gps: GpsStatus,
     onStart: () -> Unit,
     onHistory: () -> Unit,
@@ -274,7 +273,7 @@ private fun IdleContent(
 // ── 骑行中 ──────────────────────────────────────────────────────────────
 
 @Composable
-private fun RidingContent(
+internal fun RidingContent(
     state: UiRideState,
     imperial: Boolean,
     locked: Boolean,

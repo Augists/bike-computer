@@ -64,6 +64,21 @@
 
 ---
 
+## 界面
+
+> 以下截图由 `HudScreenshotTest` 在 JVM 上用 Robolectric 真实渲染 Compose 生成，
+> 与真机渲染路径一致；跑 `./gradlew :app:testDebugUnitTest` 会重新产出到 `app/build/screenshots/`。
+
+| 准备出发 | 骑行中 |
+|---|---|
+| <img src="docs/screenshots/01-idle.png" width="260"> | <img src="docs/screenshots/02-recording.png" width="260"> |
+
+| 已暂停 | 已锁定（防误触） |
+|---|---|
+| <img src="docs/screenshots/03-paused.png" width="260"> | <img src="docs/screenshots/04-locked.png" width="260"> |
+
+---
+
 ## 构建
 
 需要 JDK 17+ 与 Android SDK（compileSdk 35）。
