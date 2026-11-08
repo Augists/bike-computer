@@ -1,0 +1,28 @@
+# ── Android ─────────────────────────────────────────────
+*.iml
+.gradle/
+build/
+captures/
+local.properties
+.idea/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.ap_*
+*.dex
+*.class
+
+# ── Signing ─────────────────────────────────────────────
+*.jks
+*.keystore
+keystore.properties
+
+# ── Local tooling (SDK, gradle dist, downloads) ─────────
+.tooling/
+.kotlin/
+
+# ── OS / editor ─────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
