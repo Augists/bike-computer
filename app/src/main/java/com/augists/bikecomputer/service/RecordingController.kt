@@ -1,0 +1,311 @@
+package com.augists.bikecomputer.service
+
+import android.content.Context
+import android.os.SystemClock
+import com.augists.bikecomputer.core.data.AppDatabase
+import com.augists.bikecomputer.core.data.LapEntity
+import com.augists.bikecomputer.core.data.RideEntity
+import com.augists.bikecomputer.core.data.TrackPointEntity
+import com.augists.bikecomputer.core.format.Formatters
+import com.augists.bikecomputer.core.geo.Geo
+import com.augists.bikecomputer.core.location.AndroidLocationSource
+import com.augists.bikecomputer.core.model.GpsStatus
+import com.augists.bikecomputer.core.model.LapRecord
+import com.augists.bikecomputer.core.model.RidePhase
+import com.augists.bikecomputer.core.model.RideSnapshot
+import com.augists.bikecomputer.core.prefs.SettingsRepository
+import com.augists.bikecomputer.core.recorder.RecorderEvent
+import com.augists.bikecomputer.core.recorder.RideConfig
+import com.augists.bikecomputer.core.recorder.RideRecorder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+/** UI 唯一的输入来源。 */
+data class UiRideState(
+    val phase: RidePhase = RidePhase.IDLE,
+    val snapshot: RideSnapshot = RideSnapshot(),
+    val gps: GpsStatus = GpsStatus(),
+    val laps: List<LapRecord> = emptyList(),
+    val startedAtMs: Long? = null,
+)
+
+/**
+ * 骑行会话的唯一持有者：应用级单例，Service 只负责保活与通知，UI 只负责观察。
+ *
+ * 之所以不把状态放在 Service 里，是为了让 UI、通知、后台线程访问同一份事实，
+ * 进程被系统回收时数据也已经在数据库里。
+ */
+class RecordingController private constructor(private val app: Context) {
+
+    companion object {
+        @Volatile
+        private var instance: RecordingController? = null
+
+        fun get(context: Context): RecordingController =
+            instance ?: synchronized(this) {
+                instance ?: RecordingController(context.applicationContext).also { instance = it }
+            }
+
+        private const val FLUSH_INTERVAL_MS = 4_000L
+        private const val FLUSH_BATCH = 15
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val locationSource = AndroidLocationSource(app)
+    private val dao = AppDatabase.get(app).rideDao()
+    private val settingsRepository = SettingsRepository(app)
+
+    private var recorder = RideRecorder()
+    private var rideId: String? = null
+    private var startWallMs = 0L
+    private var seq = 0
+    private var lastFlushMs = 0L
+
+    private val pending = mutableListOf<TrackPointEntity>()
+    private val writeMutex = Mutex()
+
+    private var fixJob: Job? = null
+    private var tickerJob: Job? = null
+    private var gpsJob: Job? = null
+
+    private val _state = MutableStateFlow(UiRideState())
+    val state: StateFlow<UiRideState> = _state.asStateFlow()
+
+    val isRecording: Boolean
+        get() = _state.value.phase == RidePhase.RECORDING || _state.value.phase == RidePhase.PAUSED
+
+    init {
+        scope.launch { recoverDanglingRides() }
+        gpsJob = scope.launch {
+            locationSource.status.collect { gps -> _state.update { it.copy(gps = gps) } }
+        }
+    }
+
+    fun start() {
+        if (_state.value.phase != RidePhase.IDLE) return
+        scope.launch {
+            val settings = settingsRepository.settings.first()
+            recorder = RideRecorder(
+                RideConfig(
+                    weightKg = settings.weightKg,
+                    autoPauseEnabled = settings.autoPause,
+                ),
+            )
+            val nowElapsed = SystemClock.elapsedRealtime()
+            startWallMs = System.currentTimeMillis()
+            recorder.start(startWallMs, nowElapsed)
+
+            val id = UUID.randomUUID().toString()
+            rideId = id
+            seq = 0
+            lastFlushMs = nowElapsed
+            pending.clear()
+            dao.upsertRide(RideEntity(id = id, startedAtMs = startWallMs))
+
+            locationSource.start()
+            _state.value = UiRideState(
+                phase = RidePhase.RECORDING,
+                startedAtMs = startWallMs,
+                gps = locationSource.status.value,
+            )
+            attachFlows()
+        }
+    }
+
+    fun pause() {
+        if (!isRecording) return
+        recorder.pause(SystemClock.elapsedRealtime())
+        publish()
+    }
+
+    fun resume() {
+        if (_state.value.phase != RidePhase.PAUSED) return
+        recorder.resume(SystemClock.elapsedRealtime())
+        publish()
+    }
+
+    fun lap() {
+        if (!isRecording) return
+        recorder.newLap(SystemClock.elapsedRealtime())
+        _state.update { it.copy(laps = recorder.completedLaps) }
+    }
+
+    fun stop() {
+        val id = rideId ?: return
+        scope.launch {
+            fixJob?.cancel()
+            tickerJob?.cancel()
+
+            val result = recorder.finish(SystemClock.elapsedRealtime())
+            locationSource.stop()
+
+            flushPending(force = true)
+
+            val ride = dao.getRide(id)
+            if (ride != null) {
+                dao.updateRide(
+                    ride.copy(
+                        endedAtMs = System.currentTimeMillis(),
+                        distanceM = result.distanceM,
+                        elapsedMs = result.elapsedMs,
+                        movingMs = result.movingMs,
+                        ascentM = result.ascentM,
+                        descentM = result.descentM,
+                        avgSpeedMps = result.avgSpeedMps,
+                        maxSpeedMps = result.maxSpeedMps,
+                        avgMovingSpeedMps = result.avgMovingSpeedMps,
+                        caloriesKcal = result.caloriesKcal,
+                        name = Formatters.rideTitle(startWallMs),
+                        finished = true,
+                    ),
+                )
+                dao.insertLaps(
+                    result.laps.map {
+                        LapEntity(
+                            rideId = id,
+                            lapIndex = it.index,
+                            distanceM = it.distanceM,
+                            durationMs = it.durationMs,
+                            avgSpeedMps = it.avgSpeedMps,
+                            maxSpeedMps = it.maxSpeedMps,
+                        )
+                    },
+                )
+            }
+            rideId = null
+            recorder.reset()
+            _state.value = UiRideState()
+        }
+    }
+
+    // ── 内部 ────────────────────────────────────────────────────────────
+
+    private fun attachFlows() {
+        fixJob?.cancel()
+        fixJob = scope.launch {
+            locationSource.fixes.collect { fix ->
+                val now = SystemClock.elapsedRealtime()
+                val events = recorder.onFix(fix, now)
+                handleEvents(events)
+
+                val sample = recorder.lastSample
+                val id = rideId
+                if (sample != null && id != null) {
+                    pending += TrackPointEntity(
+                        rideId = id,
+                        seq = seq++,
+                        wallMs = sample.wallMs,
+                        elapsedMs = sample.elapsedMs,
+                        lat = sample.lat,
+                        lon = sample.lon,
+                        altitudeM = sample.altitudeM,
+                        speedMps = sample.speedMps,
+                        bearingDeg = sample.bearingDeg,
+                        accuracyM = sample.accuracyM,
+                    )
+                }
+                flushPending(force = false)
+                publish()
+            }
+        }
+
+        tickerJob?.cancel()
+        tickerJob = scope.launch {
+            while (isActive) {
+                delay(500)
+                recorder.onTick(SystemClock.elapsedRealtime())
+                publish()
+            }
+        }
+    }
+
+    private fun handleEvents(events: List<RecorderEvent>) {
+        if (events.isEmpty()) return
+        _state.update { it.copy(phase = recorder.phase) }
+    }
+
+    private fun publish() {
+        val snapshot = recorder.snapshot(SystemClock.elapsedRealtime())
+        _state.update {
+            it.copy(
+                phase = recorder.phase,
+                snapshot = snapshot,
+                laps = recorder.completedLaps,
+            )
+        }
+    }
+
+    private fun flushPending(force: Boolean) {
+        if (pending.isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        val due = force ||
+            pending.size >= FLUSH_BATCH ||
+            now - lastFlushMs >= FLUSH_INTERVAL_MS
+        if (!due) return
+
+        lastFlushMs = now
+        val batch = pending.toList()
+        pending.clear()
+        scope.launch(Dispatchers.IO) {
+            writeMutex.withLock { dao.insertPoints(batch) }
+        }
+    }
+
+    /** 上次进程被杀 / 手机重启导致的"悬空"骑行：按已落库的点补全统计并收尾。 */
+    private suspend fun recoverDanglingRides() {
+        val dangling = runCatching { dao.danglingRides() }.getOrDefault(emptyList())
+        for (ride in dangling) {
+            val points = runCatching { dao.getPoints(ride.id) }.getOrDefault(emptyList())
+            if (points.isEmpty()) {
+                runCatching { dao.deleteRide(ride.id) }
+                continue
+            }
+            var distance = 0.0
+            var ascent = 0.0
+            var lastAltitude = Double.NaN
+            for (i in 1 until points.size) {
+                val a = points[i - 1]
+                val b = points[i]
+                val step = Geo.distanceMeters(a.lat, a.lon, b.lat, b.lon)
+                if (step in 0.5..200.0) {
+                    distance += step
+                    if (!lastAltitude.isNaN() && b.altitudeM != 0.0) {
+                        val d = b.altitudeM - lastAltitude
+                        if (d >= 3.0) ascent += d
+                    }
+                    lastAltitude = b.altitudeM
+                }
+            }
+            val last = points.last()
+            val moving = last.elapsedMs
+            runCatching {
+                dao.updateRide(
+                    ride.copy(
+                        endedAtMs = last.wallMs,
+                        distanceM = distance,
+                        elapsedMs = moving,
+                        movingMs = moving,
+                        ascentM = ascent,
+                        avgSpeedMps = if (moving > 0) distance / (moving / 1000.0) else 0.0,
+                        avgMovingSpeedMps = if (moving > 0) distance / (moving / 1000.0) else 0.0,
+                        name = Formatters.rideTitle(ride.startedAtMs),
+                        finished = true,
+                    ),
+                )
+            }
+        }
+    }
+}
