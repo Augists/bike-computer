@@ -100,6 +100,11 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
 
             Spacer(Modifier.height(20.dp))
             if (points.size > 1) {
+                TrackPreviewCard(points = points)
+                Spacer(Modifier.height(20.dp))
+            }
+
+            if (points.size > 1) {
                 SpeedChartCard(points)
                 Spacer(Modifier.height(20.dp))
             }

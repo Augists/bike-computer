@@ -159,4 +159,26 @@ class HudScreenshotTest {
             )
         }
     }
+
+    @Test
+    fun trackPreview() {
+        val points = (0 until 240).map { i ->
+            val angle = i / 240.0 * 2.0 * Math.PI
+            com.augists.bikecomputer.core.data.TrackPointEntity(
+                rideId = "r",
+                seq = i,
+                wallMs = i * 1000L,
+                elapsedMs = i * 1000L,
+                lat = 39.9 + 0.004 * kotlin.math.sin(angle) + 0.0008 * kotlin.math.sin(angle * 5),
+                lon = 116.4 + 0.005 * kotlin.math.cos(angle),
+                altitudeM = 50.0,
+                speedMps = 6.0,
+                bearingDeg = 0f,
+                accuracyM = 5f,
+            )
+        }
+        render("05-track.png") {
+            com.augists.bikecomputer.ui.history.TrackPreviewCard(points = points)
+        }
+    }
 }
