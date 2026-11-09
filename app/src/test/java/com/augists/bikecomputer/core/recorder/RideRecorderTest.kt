@@ -209,6 +209,17 @@ class RideRecorderTest {
     }
 
     @Test
+    fun `暂停时快照速度为零`() {
+        val recorder = started()
+        recorder.onFix(fix(baseLat, baseLon, 5.0, 0L), 0L)
+        recorder.pause(1_000L)
+        recorder.onFix(fix(baseLat + degForMeters(5.0), baseLon, 5.0, 2_000L), 2_000L)
+
+        // 暂停时车没在骑，表盘上不应该继续显示 39 km/h
+        assertEquals(0.0, recorder.snapshot(2_000L).speedMps, 0.001)
+    }
+
+    @Test
     fun `未开始时快照为空`() {
         val recorder = RideRecorder()
         val snapshot = recorder.snapshot(10_000L)

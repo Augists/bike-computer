@@ -246,7 +246,8 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
             movingMs = movingMs,
             ascentM = ascentM,
             descentM = descentM,
-            speedMps = speedMps,
+            // 暂停时不显示速度：车没在骑，表盘上不应该有 39 km/h
+            speedMps = if (phase == RidePhase.PAUSED) 0.0 else speedMps,
             maxSpeedMps = maxSpeedMps,
             avgSpeedMps = if (elapsed > 500L) distanceM / (elapsed / 1000.0) else 0.0,
             avgMovingSpeedMps = if (movingMs > 500L) distanceM / (movingMs / 1000.0) else 0.0,

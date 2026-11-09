@@ -203,7 +203,8 @@ private fun SpeedChartCard(points: List<TrackPointEntity>) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("0:00", style = LabelStyle.copy(fontSize = 10.sp))
             Text(
-                Formatters.duration(points.last().elapsedMs),
+                // 用相对时长，不能用绝对 elapsed（那是开机以来的时间）
+                Formatters.duration(points.last().elapsedMs - points.first().elapsedMs),
                 style = LabelStyle.copy(fontSize = 10.sp),
             )
         }

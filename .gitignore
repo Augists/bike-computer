@@ -21,6 +21,7 @@ keystore.properties
 # ── Local tooling (SDK, gradle dist, downloads) ─────────
 .tooling/
 .kotlin/
+artifacts/
 
 # ── OS / editor ─────────────────────────────────────────
 .DS_Store

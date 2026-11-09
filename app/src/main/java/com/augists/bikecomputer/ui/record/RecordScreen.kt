@@ -144,7 +144,10 @@ fun RecordScreen(
 
     // 结束后自动进入详情页，能马上看到这次骑行的结果
     LaunchedEffect(state.lastFinishedRideId) {
-        state.lastFinishedRideId?.let(onOpenRideDetail)
+        state.lastFinishedRideId?.let { id ->
+            onOpenRideDetail(id)
+            controller.consumeFinishedRide()
+        }
     }
 
     Box(

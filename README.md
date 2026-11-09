@@ -89,6 +89,34 @@
 
 ---
 
+## 真机验证
+
+以下截图来自 **Bigme HiBreak（Android 14）** 的真实运行：用 `adb` 安装，
+再用系统 mock location 接口喂入轨迹模拟骑行。
+
+| 骑行中 | 已暂停 |
+|---|---|
+| <img src="docs/screenshots/device/riding.png" width="280"> | <img src="docs/screenshots/device/paused.png" width="280"> |
+
+| 骑行详情 | 历史 |
+|---|---|
+| <img src="docs/screenshots/device/detail.png" width="280"> | <img src="docs/screenshots/device/history.png" width="280"> |
+
+在真机上验证通过的完整链路：
+
+安装 → 权限授予 → 前台服务启动 → GPS 采集 → 表盘刷新 → 锁屏防误触 →
+暂停/继续 → 计圈 → 结束确认 → 自动进详情 → 返回 → 历史列表 →
+GPX 导出（文件写入 + 系统分享面板弹出）
+
+真机测试抓出并修复了三个单测和渲染测试覆盖不到的问题：
+
+1. **暂停时表盘仍显示骑行速度** —— 暂停了但速度还是 39 km/h，现在归零
+2. **速度曲线时间轴错位** —— 用了系统开机时间（16:11）而不是骑行时长（0:38）
+3. **结束后返回陷入死循环** —— 从详情页返回会立刻被自动跳回详情页，
+   因为 `lastFinishedRideId` 一直留着；现在跳转后立即消费掉
+
+---
+
 ## 构建
 
 需要 JDK 17+ 与 Android SDK（compileSdk 35）。

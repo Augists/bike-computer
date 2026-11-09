@@ -262,6 +262,14 @@ class RecordingController private constructor(private val app: Context) {
         locationSource.stop()
     }
 
+    /**
+     * UI 跳转到详情页之后调用。
+     * 不清掉的话，从详情页返回会再次触发自动跳转，形成死循环。
+     */
+    fun consumeFinishedRide() {
+        _state.update { it.copy(lastFinishedRideId = null) }
+    }
+
     // ── 内部 ────────────────────────────────────────────────────────────
 
     private fun attachFlows() {
