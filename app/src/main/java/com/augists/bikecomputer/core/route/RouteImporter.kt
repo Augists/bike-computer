@@ -41,6 +41,11 @@ object RouteImporter {
                 return@withContext RouteImportResult.Failure("读取文件失败：${e.message}")
             } ?: return@withContext RouteImportResult.Failure("读不到文件内容")
 
+            android.util.Log.d(
+                "BikeImport",
+                "uri=$uri bytes=${bytes.size} head=${String(bytes.take(48).toByteArray(), Charsets.UTF_8).replace("\n", "\\n")}",
+            )
+
             importBytes(dao, bytes)
         }
 
