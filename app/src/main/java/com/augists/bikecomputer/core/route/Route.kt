@@ -74,6 +74,10 @@ data class RouteProgress(
     val offRouteM: Double,
     /** 完成比例 0..1 */
     val fraction: Double,
+    /** 前方最近的转向点，没有则为 null */
+    val nextManeuver: Maneuver? = null,
+    /** 距离下一个转向点还有多远 */
+    val distanceToNextM: Double = 0.0,
 ) {
     val onRoute: Boolean get() = offRouteM <= 50.0
     val remainingKm: Double get() = remainingM / 1000.0

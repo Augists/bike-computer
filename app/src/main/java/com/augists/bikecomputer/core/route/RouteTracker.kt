@@ -25,6 +25,9 @@ class RouteTracker(private val route: Route) {
     }
     private val cumulative = route.cumulativeDistances
 
+    /** 出发前一次性算好所有转向点，骑行中只做查找。 */
+    private val maneuvers = ManeuverDetector.detect(route)
+
     /** 最近一次投影落在第几段，用于给 UI 指示方向。 */
     var lastSegmentIndex: Int = 0
         private set
@@ -69,6 +72,8 @@ class RouteTracker(private val route: Route) {
         val distanceAlong = (cumulative[bestSegment] + bestT * segmentLength)
             .coerceIn(0.0, route.totalDistanceM)
 
+        val next = maneuvers.firstOrNull { it.distanceFromStartM > distanceAlong + 3.0 }
+
         return RouteProgress(
             distanceAlongM = distanceAlong,
             remainingM = (route.totalDistanceM - distanceAlong).coerceAtLeast(0.0),
@@ -77,6 +82,9 @@ class RouteTracker(private val route: Route) {
             fraction = if (route.totalDistanceM > 0) {
                 (distanceAlong / route.totalDistanceM).coerceIn(0.0, 1.0)
             } else 0.0,
+            nextManeuver = next,
+            distanceToNextM = next?.let { (it.distanceFromStartM - distanceAlong).coerceAtLeast(0.0) }
+                ?: 0.0,
         )
     }
 
