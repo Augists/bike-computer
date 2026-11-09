@@ -1,6 +1,5 @@
 package com.augists.bikecomputer.ui.route
 
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,11 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.core.data.AppDatabase
-import com.augists.bikecomputer.core.data.RideDao
 import com.augists.bikecomputer.core.data.RouteEntity
 import com.augists.bikecomputer.core.format.Formatters
-import com.augists.bikecomputer.core.route.GpxParser
-import com.augists.bikecomputer.core.route.RouteCodec
+import com.augists.bikecomputer.core.route.RouteImporter
 import com.augists.bikecomputer.ui.history.ScreenHeader
 import com.augists.bikecomputer.ui.theme.Accent
 import com.augists.bikecomputer.ui.theme.Danger
@@ -52,7 +49,6 @@ import com.augists.bikecomputer.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
 
 /**
  * 路线管理：导入 GPX、选择要跟随的路线。
@@ -74,7 +70,9 @@ fun RouteScreen(onBack: () -> Unit) {
         if (uri != null) {
             scope.launch {
                 busy = true
-                message = withContext(Dispatchers.IO) { importGpx(context, dao, uri) }
+                message = withContext(Dispatchers.IO) {
+                    RouteImporter.importFromUri(context, dao, uri).message()
+                }
                 busy = false
             }
         }
@@ -197,27 +195,3 @@ private fun RouteRow(
     }
 }
 
-private suspend fun importGpx(context: Context, dao: RideDao, uri: Uri): String {
-    return try {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: return "读不到文件内容"
-        if (bytes.size > 20 * 1024 * 1024) return "文件太大了（超过 20 MB）"
-
-        val route = GpxParser.parseBytes(bytes) ?: return "不是有效的 GPX（至少需要 2 个点）"
-        if (route.totalDistanceM < 10) return "路线太短了"
-
-        dao.upsertRoute(
-            RouteEntity(
-                id = UUID.randomUUID().toString(),
-                name = route.name,
-                totalDistanceM = route.totalDistanceM,
-                totalAscentM = route.totalAscentM,
-                createdAtMs = System.currentTimeMillis(),
-                pointsBlob = RouteCodec.encode(route.points),
-            ),
-        )
-        "已导入：${route.name}（${Formatters.distance(route.totalDistanceM)} km）"
-    } catch (e: Exception) {
-        "导入失败：${e.message ?: "未知错误"}"
-    }
-}
