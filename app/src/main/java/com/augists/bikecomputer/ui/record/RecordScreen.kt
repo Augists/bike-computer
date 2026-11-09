@@ -73,6 +73,7 @@ fun RecordScreen(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRideDetail: (String) -> Unit,
+    onOpenRoutes: () -> Unit,
 ) {
     val context = LocalContext.current
     val controller = remember { RecordingController.get(context) }
@@ -157,6 +158,7 @@ fun RecordScreen(
                 onStart = ensurePermissionAndStart,
                 onHistory = onOpenHistory,
                 onSettings = onOpenSettings,
+                onRoutes = onOpenRoutes,
             )
         } else {
             RidingContent(
@@ -200,12 +202,19 @@ internal fun IdleContent(
     onStart: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
+    onRoutes: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             horizontalArrangement = Arrangement.End,
         ) {
+            Text(
+                text = "路线",
+                color = TextSecondary,
+                fontSize = 15.sp,
+                modifier = Modifier.clickable(onClick = onRoutes).padding(12.dp),
+            )
             Text(
                 text = stringResource(R.string.history),
                 color = TextSecondary,
@@ -286,21 +295,22 @@ internal fun RidingContent(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             StatusRow(state = state)
-            val pagerState = rememberPagerState(pageCount = { 2 })
+            val pagerState = rememberPagerState(pageCount = { 3 })
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { page ->
                 when (page) {
                     0 -> MainPage(state.snapshot, imperial)
-                    else -> DetailPage(state.snapshot, imperial)
+                    1 -> DetailPage(state.snapshot, imperial)
+                    else -> RoutePage(state = state, imperial = imperial)
                 }
             }
             Box(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                PageDots(count = 2, current = pagerState.currentPage)
+                PageDots(count = 3, current = pagerState.currentPage)
             }
             Row(
                 modifier = Modifier

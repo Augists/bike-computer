@@ -58,4 +58,27 @@ interface RideDao {
 
     @Query("SELECT COUNT(*) FROM track_points WHERE rideId = :id")
     suspend fun pointCount(id: String): Int
+
+    // ── 路线 ────────────────────────────────────────────────────────────
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRoute(route: RouteEntity)
+
+    @Query("SELECT * FROM routes ORDER BY createdAtMs DESC")
+    fun observeRoutes(): Flow<List<RouteEntity>>
+
+    @Query("SELECT * FROM routes WHERE id = :id")
+    suspend fun getRoute(id: String): RouteEntity?
+
+    @Query("SELECT * FROM routes WHERE active = 1 LIMIT 1")
+    suspend fun activeRoute(): RouteEntity?
+
+    @Query("UPDATE routes SET active = 0")
+    suspend fun clearActiveRoute()
+
+    @Query("UPDATE routes SET active = 1 WHERE id = :id")
+    suspend fun setActiveRoute(id: String)
+
+    @Query("DELETE FROM routes WHERE id = :id")
+    suspend fun deleteRoute(id: String)
 }

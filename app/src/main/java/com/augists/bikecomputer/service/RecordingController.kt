@@ -17,6 +17,11 @@ import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.core.recorder.RecorderEvent
 import com.augists.bikecomputer.core.recorder.RideConfig
 import com.augists.bikecomputer.core.recorder.RideRecorder
+import com.augists.bikecomputer.core.route.Route
+import com.augists.bikecomputer.core.route.RouteCodec
+import com.augists.bikecomputer.core.route.RoutePoint
+import com.augists.bikecomputer.core.route.RouteProgress
+import com.augists.bikecomputer.core.route.RouteTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +47,12 @@ data class UiRideState(
     val startedAtMs: Long? = null,
     /** 刚结束的骑行 id，用于结束后跳转到详情页 */
     val lastFinishedRideId: String? = null,
+    /** 当前跟随的路线名，为空表示没有选路线 */
+    val routeName: String? = null,
+    /** 路线点，用于表盘上画缩略路线 */
+    val routePoints: List<RoutePoint> = emptyList(),
+    /** 相对路线的实时进度 */
+    val routeProgress: RouteProgress? = null,
 )
 
 /**
@@ -83,6 +94,10 @@ class RecordingController private constructor(private val app: Context) {
     private var tickerJob: Job? = null
     private var gpsJob: Job? = null
 
+    private var routeTracker: RouteTracker? = null
+    private var routePoints: List<RoutePoint> = emptyList()
+    private var routeName: String? = null
+
     private val _state = MutableStateFlow(UiRideState())
     val state: StateFlow<UiRideState> = _state.asStateFlow()
 
@@ -118,13 +133,35 @@ class RecordingController private constructor(private val app: Context) {
             pending.clear()
             dao.upsertRide(RideEntity(id = id, startedAtMs = startWallMs))
 
+            loadActiveRoute()
+
             locationSource.start()
             _state.value = UiRideState(
                 phase = RidePhase.RECORDING,
                 startedAtMs = startWallMs,
                 gps = locationSource.status.value,
+                routeName = routeName,
+                routePoints = routePoints,
             )
             attachFlows()
+        }
+    }
+
+    /** 开始记录前把选中的路线读进来，构建投影追踪器。 */
+    private suspend fun loadActiveRoute() {
+        val entity = runCatching { dao.activeRoute() }.getOrNull()
+        val points = entity?.let { runCatching { RouteCodec.decode(it.pointsBlob) }.getOrNull() }
+            ?: emptyList()
+        if (entity != null && points.size >= 2) {
+            routeName = entity.name
+            routePoints = points
+            routeTracker = RouteTracker(
+                Route(entity.id, entity.name, points),
+            )
+        } else {
+            routeName = null
+            routePoints = emptyList()
+            routeTracker = null
         }
     }
 
@@ -190,6 +227,9 @@ class RecordingController private constructor(private val app: Context) {
             }
             rideId = null
             recorder.reset()
+            routeTracker = null
+            routePoints = emptyList()
+            routeName = null
             _state.value = UiRideState(
                 gps = locationSource.status.value,
                 lastFinishedRideId = id,
@@ -238,6 +278,12 @@ class RecordingController private constructor(private val app: Context) {
                     )
                 }
                 flushPending(force = false)
+
+                val progress = routeTracker?.onFix(fix.lat, fix.lon)
+                if (progress != null) {
+                    _state.update { it.copy(routeProgress = progress) }
+                }
+
                 publish()
             }
         }

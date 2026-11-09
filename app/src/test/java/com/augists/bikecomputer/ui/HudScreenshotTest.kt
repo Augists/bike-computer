@@ -96,6 +96,7 @@ class HudScreenshotTest {
                 onStart = {},
                 onHistory = {},
                 onSettings = {},
+                onRoutes = {},
             )
         }
     }
@@ -156,6 +157,37 @@ class HudScreenshotTest {
                 onResume = {},
                 onLap = {},
                 onStop = {},
+            )
+        }
+    }
+
+    @Test
+    fun routePage() {
+        val points = (0 until 200).map { i ->
+            val angle = i / 200.0 * 2.0 * Math.PI
+            com.augists.bikecomputer.core.route.RoutePoint(
+                lat = 39.9 + 0.004 * kotlin.math.sin(angle),
+                lon = 116.4 + 0.005 * kotlin.math.cos(angle),
+                elevationM = 50.0,
+            )
+        }
+        render("06-route.png") {
+            com.augists.bikecomputer.ui.record.RoutePage(
+                state = UiRideState(
+                    phase = RidePhase.RECORDING,
+                    snapshot = runningSnapshot,
+                    gps = gpsReady,
+                    routeName = "周末环线",
+                    routePoints = points,
+                    routeProgress = com.augists.bikecomputer.core.route.RouteProgress(
+                        distanceAlongM = 1_200.0,
+                        remainingM = 800.0,
+                        remainingAscentM = 45.0,
+                        offRouteM = 12.0,
+                        fraction = 0.6,
+                    ),
+                ),
+                imperial = false,
             )
         }
     }

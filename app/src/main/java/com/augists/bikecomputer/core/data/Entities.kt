@@ -53,3 +53,21 @@ data class LapEntity(
     val avgSpeedMps: Double,
     val maxSpeedMps: Double,
 )
+
+/** 导入的 GPX 路线。点数据用二进制存储，见 RouteCodec。 */
+@Entity(tableName = "routes")
+data class RouteEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val totalDistanceM: Double,
+    val totalAscentM: Double,
+    val createdAtMs: Long,
+    val pointsBlob: ByteArray,
+    /** 当前是否被选为"跟随的路线"，同一时间最多一条为 true */
+    val active: Boolean = false,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is RouteEntity && other.id == id)
+
+    override fun hashCode(): Int = id.hashCode()
+}

@@ -11,6 +11,7 @@ import androidx.navigation.compose.rememberNavController
 import com.augists.bikecomputer.ui.history.HistoryScreen
 import com.augists.bikecomputer.ui.history.RideDetailScreen
 import com.augists.bikecomputer.ui.record.RecordScreen
+import com.augists.bikecomputer.ui.route.RouteScreen
 import com.augists.bikecomputer.ui.settings.SettingsScreen
 import com.augists.bikecomputer.ui.theme.Bg
 import com.augists.bikecomputer.ui.theme.BikeComputerTheme
@@ -19,6 +20,7 @@ object Routes {
     const val RECORD = "record"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
+    const val ROUTES = "routes"
     const val RIDE_DETAIL = "ride/{rideId}"
 
     fun rideDetail(rideId: String) = "ride/$rideId"
@@ -41,6 +43,7 @@ fun AppRoot() {
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onOpenRideDetail = { id -> navController.navigate(Routes.rideDetail(id)) },
+                        onOpenRoutes = { navController.navigate(Routes.ROUTES) },
                     )
                 }
                 composable(Routes.HISTORY) {
@@ -57,6 +60,9 @@ fun AppRoot() {
                 }
                 composable(Routes.SETTINGS) {
                     SettingsScreen(onBack = { navController.popBackStack() })
+                }
+                composable(Routes.ROUTES) {
+                    RouteScreen(onBack = { navController.popBackStack() })
                 }
             }
         }
