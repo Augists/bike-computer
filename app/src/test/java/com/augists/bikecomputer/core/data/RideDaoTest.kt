@@ -1,0 +1,164 @@
+package com.augists.bikecomputer.core.data
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * 用内存数据库验证所有 SQL。
+ *
+ * KSP 只能校验注解，真正的 SQL 语法、列名、保留字问题要到运行时才暴露，
+ * 这个测试就是用来在编译期之外把这类问题拦住的。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RideDaoTest {
+
+    private lateinit var db: AppDatabase
+    private lateinit var dao: RideDao
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        dao = db.rideDao()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private fun ride(id: String, startedAt: Long) = RideEntity(
+        id = id,
+        startedAtMs = startedAt,
+        distanceM = 10_000.0,
+        name = "测试",
+    )
+
+    private fun point(rideId: String, seq: Int) = TrackPointEntity(
+        rideId = rideId,
+        seq = seq,
+        wallMs = 1_700_000_000_000L + seq * 1000L,
+        elapsedMs = seq * 1000L,
+        lat = 39.9 + seq * 1e-4,
+        lon = 116.4,
+        altitudeM = 50.0,
+        speedMps = 6.0,
+        bearingDeg = 0f,
+        accuracyM = 5f,
+    )
+
+    @Test
+    fun `骑行与轨迹点可以读写`() = runBlocking {
+        dao.upsertRide(ride("r1", 1000L))
+        dao.insertPoints(listOf(point("r1", 0), point("r1", 1), point("r1", 2)))
+
+        val loaded = dao.getRide("r1")
+        assertEquals(10_000.0, loaded!!.distanceM, 0.001)
+        assertEquals(3, dao.pointCount("r1"))
+
+        val points = dao.getPoints("r1")
+        assertEquals(3, points.size)
+        assertEquals(0, points.first().seq)
+        assertTrue("点应按 seq 升序", points[1].elapsedMs < points[2].elapsedMs)
+    }
+
+    @Test
+    fun `骑行列表按开始时间倒序`() = runBlocking {
+        dao.upsertRide(ride("old", 1_000L))
+        dao.upsertRide(ride("new", 9_000L))
+        dao.upsertRide(ride("mid", 5_000L))
+
+        val ids = dao.observeRides().first().map { it.id }
+        assertEquals(listOf("new", "mid", "old"), ids)
+    }
+
+    @Test
+    fun `未结束的骑行能被查出来`() = runBlocking {
+        dao.upsertRide(ride("finished", 1_000L).copy(endedAtMs = 5_000L, finished = true))
+        dao.upsertRide(ride("dangling", 2_000L))
+
+        val dangling = dao.danglingRides()
+        assertEquals(1, dangling.size)
+        assertEquals("dangling", dangling.first().id)
+    }
+
+    @Test
+    fun `分段可以写入并按序读出`() = runBlocking {
+        dao.upsertRide(ride("r1", 1_000L))
+        dao.insertLaps(
+            listOf(
+                LapEntity("r1", 2, 500.0, 60_000L, 8.3, 9.1),
+                LapEntity("r1", 1, 480.0, 58_000L, 8.2, 9.0),
+            ),
+        )
+        val laps = dao.getLaps("r1")
+        assertEquals(2, laps.size)
+        assertEquals(1, laps[0].lapIndex)
+        assertEquals(2, laps[1].lapIndex)
+    }
+
+    @Test
+    fun `删除骑行时轨迹点仍在`() = runBlocking {
+        // 当前实现是分别删除，这里确认查询不会因为父记录消失而报错
+        dao.upsertRide(ride("r1", 1_000L))
+        dao.insertPoints(listOf(point("r1", 0)))
+        dao.deleteRide("r1")
+        assertNull(dao.getRide("r1"))
+        dao.deletePoints("r1")
+        assertEquals(0, dao.pointCount("r1"))
+    }
+
+    @Test
+    fun `路线可以导入选中与删除`() = runBlocking {
+        val blob = byteArrayOf(1, 2, 3, 4)
+        dao.upsertRoute(
+            RouteEntity(
+                id = "route-1",
+                name = "环湖",
+                totalDistanceM = 12_000.0,
+                totalAscentM = 120.0,
+                createdAtMs = 1_000L,
+                pointsBlob = blob,
+            ),
+        )
+        dao.upsertRoute(
+            RouteEntity(
+                id = "route-2",
+                name = "山路",
+                totalDistanceM = 30_000.0,
+                totalAscentM = 600.0,
+                createdAtMs = 2_000L,
+                pointsBlob = blob,
+            ),
+        )
+
+        assertNull(dao.activeRoute())
+
+        dao.setActiveRoute("route-2")
+        assertEquals("route-2", dao.activeRoute()?.id)
+
+        // 切换路线时先清空再设置，保证同时只有一条 active
+        dao.clearActiveRoute()
+        dao.setActiveRoute("route-1")
+        assertEquals("route-1", dao.activeRoute()?.id)
+
+        dao.deleteRoute("route-1")
+        assertNull(dao.getRoute("route-1"))
+        assertEquals(1, dao.observeRoutes().first().size)
+    }
+}
