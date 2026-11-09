@@ -22,6 +22,8 @@ import com.augists.bikecomputer.core.route.RouteCodec
 import com.augists.bikecomputer.core.route.RoutePoint
 import com.augists.bikecomputer.core.route.RouteProgress
 import com.augists.bikecomputer.core.route.RouteTracker
+import com.augists.bikecomputer.core.voice.AnnouncementText
+import com.augists.bikecomputer.core.voice.TurnAnnouncer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -98,6 +100,10 @@ class RecordingController private constructor(private val app: Context) {
     private var routePoints: List<RoutePoint> = emptyList()
     private var routeName: String? = null
 
+    private val turnAnnouncer = TurnAnnouncer()
+    private var voiceCoach: VoiceCoach? = null
+    private var voiceCuesEnabled = true
+
     private val _state = MutableStateFlow(UiRideState())
     val state: StateFlow<UiRideState> = _state.asStateFlow()
 
@@ -115,6 +121,8 @@ class RecordingController private constructor(private val app: Context) {
         if (_state.value.phase != RidePhase.IDLE) return
         scope.launch {
             val settings = settingsRepository.settings.first()
+            voiceCuesEnabled = settings.voiceCues
+            turnAnnouncer.reset()
             recorder = RideRecorder(
                 RideConfig(
                     weightKg = settings.weightKg,
@@ -230,6 +238,9 @@ class RecordingController private constructor(private val app: Context) {
             routeTracker = null
             routePoints = emptyList()
             routeName = null
+            turnAnnouncer.reset()
+            voiceCoach?.shutdown()
+            voiceCoach = null
             _state.value = UiRideState(
                 gps = locationSource.status.value,
                 lastFinishedRideId = id,
@@ -282,6 +293,13 @@ class RecordingController private constructor(private val app: Context) {
                 val progress = routeTracker?.onFix(fix.lat, fix.lon)
                 if (progress != null) {
                     _state.update { it.copy(routeProgress = progress) }
+                    if (voiceCuesEnabled) {
+                        turnAnnouncer.onProgress(progress)?.let { announcement ->
+                            val coach = voiceCoach
+                                ?: VoiceCoach(app).also { voiceCoach = it }
+                            coach.speak(AnnouncementText.toSentence(announcement))
+                        }
+                    }
                 }
 
                 publish()

@@ -82,6 +82,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                     checked = settings.keepScreenOn,
                     onCheckedChange = { scope.launch { repository.setKeepScreenOn(it) } },
                 )
+                Divider()
+                SwitchRow(
+                    title = "语音转向提示",
+                    subtitle = "接近转弯时用系统语音播报，无中文引擎时自动静音",
+                    checked = settings.voiceCues,
+                    onCheckedChange = { scope.launch { repository.setVoiceCues(it) } },
+                )
             }
 
             Spacer(Modifier.height(16.dp))
