@@ -295,6 +295,12 @@ internal fun RidingContent(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             StatusRow(state = state)
+            state.routeProgress?.let { progress ->
+                if (progress.nextManeuver != null) {
+                    TurnStrip(progress = progress)
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
             val pagerState = rememberPagerState(pageCount = { 3 })
             HorizontalPager(
                 state = pagerState,

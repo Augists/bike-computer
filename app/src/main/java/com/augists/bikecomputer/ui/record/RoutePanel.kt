@@ -1,6 +1,7 @@
 package com.augists.bikecomputer.ui.record
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,10 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -105,6 +109,34 @@ internal fun RoutePage(state: UiRideState, imperial: Boolean) {
 
         Spacer(Modifier.height(16.dp))
         DeviationBadge(progress)
+    }
+}
+
+/** 常驻在主表盘顶部的转向条：骑行时不用翻页就能看到下一个转弯。 */
+@Composable
+internal fun TurnStrip(progress: RouteProgress) {
+    val maneuver = progress.nextManeuver ?: return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Accent.copy(alpha = 0.10f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TurnArrow(direction = maneuver.direction, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "${progress.distanceToNextM.toInt()} m",
+            color = TextPrimary,
+            fontSize = 15.sp,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = if (maneuver.direction == TurnDirection.RIGHT) "右转" else "左转",
+            color = Accent,
+            fontSize = 15.sp,
+        )
     }
 }
 
