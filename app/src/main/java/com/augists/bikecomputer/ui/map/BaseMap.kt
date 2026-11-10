@@ -38,6 +38,7 @@ fun BaseMap(
     zoom: Double = 16.0,
     route: List<Pair<Double, Double>> = emptyList(),
     track: List<Pair<Double, Double>> = emptyList(),
+    interactive: Boolean = true,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -70,6 +71,7 @@ fun BaseMap(
 
     LaunchedEffect(Unit) {
         mapView.getMapAsync { map ->
+            map.uiSettings.setAllGesturesEnabled(interactive)
             val tk = BuildConfig.TIANDITU_TK
             if (!TiandituStyle.hasKey(tk)) return@getMapAsync
             map.setStyle(Style.Builder().fromJson(TiandituStyle.build(tk))) { loaded ->

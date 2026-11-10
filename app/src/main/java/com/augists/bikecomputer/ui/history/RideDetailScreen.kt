@@ -36,11 +36,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.R
+import com.augists.bikecomputer.BuildConfig
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.LapEntity
 import com.augists.bikecomputer.core.data.TrackPointEntity
 import com.augists.bikecomputer.core.export.GpxExport
 import com.augists.bikecomputer.core.format.Formatters
+import com.augists.bikecomputer.core.map.TiandituStyle
+import com.augists.bikecomputer.ui.map.BaseMap
 import com.augists.bikecomputer.ui.theme.Accent
 import com.augists.bikecomputer.ui.theme.LabelStyle
 import com.augists.bikecomputer.ui.theme.Danger
@@ -104,7 +107,27 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
 
             Spacer(Modifier.height(20.dp))
             if (points.size > 1) {
-                TrackPreviewCard(points = points)
+                if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(14.dp)),
+                    ) {
+                        BaseMap(
+                            modifier = Modifier.fillMaxSize(),
+                            center = org.maplibre.android.geometry.LatLng(
+                                points.first().lat,
+                                points.first().lon,
+                            ),
+                            zoom = 14.0,
+                            track = points.map { it.lat to it.lon },
+                            interactive = false,
+                        )
+                    }
+                } else {
+                    TrackPreviewCard(points = points)
+                }
                 Spacer(Modifier.height(20.dp))
             }
 
