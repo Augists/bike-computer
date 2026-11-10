@@ -81,4 +81,28 @@ interface RideDao {
 
     @Query("DELETE FROM routes WHERE id = :id")
     suspend fun deleteRoute(id: String)
+
+    // ── 统计聚合 ────────────────────────────────────────────────────────
+
+    @Query("SELECT COUNT(*) FROM rides WHERE finished = 1 AND startedAtMs >= :since")
+    fun observeRideCountSince(since: Long): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(distanceM), 0) FROM rides WHERE finished = 1 AND startedAtMs >= :since")
+    fun observeDistanceSince(since: Long): Flow<Double>
+
+    @Query("SELECT COALESCE(SUM(movingMs), 0) FROM rides WHERE finished = 1 AND startedAtMs >= :since")
+    fun observeMovingMsSince(since: Long): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(ascentM), 0) FROM rides WHERE finished = 1 AND startedAtMs >= :since")
+    fun observeAscentSince(since: Long): Flow<Double>
+
+    @Query("SELECT COALESCE(MAX(distanceM), 0) FROM rides WHERE finished = 1")
+    fun observeBestDistance(): Flow<Double>
+
+    @Query("SELECT COALESCE(MAX(ascentM), 0) FROM rides WHERE finished = 1")
+    fun observeBestAscent(): Flow<Double>
+
+    /** 最快均速只在 5 km 以上的骑行里比，避免短距离冲刺刷榜 */
+    @Query("SELECT COALESCE(MAX(avgMovingSpeedMps), 0) FROM rides WHERE finished = 1 AND distanceM >= 5000")
+    fun observeBestAvgSpeed(): Flow<Double>
 }

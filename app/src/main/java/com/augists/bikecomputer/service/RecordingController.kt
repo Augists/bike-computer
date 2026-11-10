@@ -55,6 +55,9 @@ data class UiRideState(
     val routePoints: List<RoutePoint> = emptyList(),
     /** 相对路线的实时进度 */
     val routeProgress: RouteProgress? = null,
+    /** 最近一次定位，供地图页居中 */
+    val currentLat: Double? = null,
+    val currentLon: Double? = null,
 )
 
 /**
@@ -299,14 +302,18 @@ class RecordingController private constructor(private val app: Context) {
                 flushPending(force = false)
 
                 val progress = routeTracker?.onFix(fix.lat, fix.lon)
-                if (progress != null) {
-                    _state.update { it.copy(routeProgress = progress) }
-                    if (voiceCuesEnabled) {
-                        turnAnnouncer.onProgress(progress)?.let { announcement ->
-                            val coach = voiceCoach
-                                ?: VoiceCoach(app).also { voiceCoach = it }
-                            coach.speak(AnnouncementText.toSentence(announcement))
-                        }
+                _state.update {
+                    it.copy(
+                        routeProgress = progress ?: it.routeProgress,
+                        currentLat = fix.lat,
+                        currentLon = fix.lon,
+                    )
+                }
+                if (progress != null && voiceCuesEnabled) {
+                    turnAnnouncer.onProgress(progress)?.let { announcement ->
+                        val coach = voiceCoach
+                            ?: VoiceCoach(app).also { voiceCoach = it }
+                        coach.speak(AnnouncementText.toSentence(announcement))
                     }
                 }
 

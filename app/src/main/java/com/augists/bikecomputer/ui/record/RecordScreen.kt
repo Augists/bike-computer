@@ -304,14 +304,15 @@ internal fun RidingContent(
                     Spacer(Modifier.height(6.dp))
                 }
             }
-            val pagerState = rememberPagerState(pageCount = { 3 })
+            val pagerState = rememberPagerState(pageCount = { 4 })
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { page ->
                 when (page) {
                     0 -> MainPage(state.snapshot, imperial)
-                    1 -> DetailPage(state.snapshot, imperial)
+                    1 -> MapPage(state = state)
+                    2 -> DetailPage(state.snapshot, imperial)
                     else -> RoutePage(state = state, imperial = imperial)
                 }
             }
@@ -319,7 +320,7 @@ internal fun RidingContent(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                PageDots(count = 3, current = pagerState.currentPage)
+                PageDots(count = 4, current = pagerState.currentPage)
             }
             Row(
                 modifier = Modifier

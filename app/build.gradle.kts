@@ -5,6 +5,15 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// 从 local.properties 读天地图 key：这个文件不进版本库，密钥不会被提交
+val tiandituTk: String = rootProject.file("local.properties")
+    .takeIf { it.exists() }
+    ?.readLines()
+    ?.firstOrNull { it.trim().startsWith("tianditu.tk=") }
+    ?.substringAfter("= ")
+    ?.trim()
+    ?: ""
+
 android {
     namespace = "com.augists.bikecomputer"
     compileSdk = 35
@@ -17,6 +26,7 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh", "en")
+        buildConfigField("String", "TIANDITU_TK", "\"$tiandituTk\"")
     }
 
     buildTypes {
@@ -83,6 +93,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.maplibre.gl:android-sdk:11.13.5")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
