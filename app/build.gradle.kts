@@ -27,6 +27,10 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh", "en")
         buildConfigField("String", "TIANDITU_TK", "\"$tiandituTk\"")
+        // 只保留手机使用的 ARM 架构：MapLibre 的原生库如果四种全打进去会让包体翻好几倍
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
