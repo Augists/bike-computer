@@ -102,11 +102,20 @@
 |---|---|
 | <img src="docs/screenshots/device/detail.png" width="280"> | <img src="docs/screenshots/device/history.png" width="280"> |
 
+路线跟随（主表盘顶部常驻转向条，第三页是路线页）：
+
+| 转向提示 | 路线页 |
+|---|---|
+| <img src="docs/screenshots/device/turn-strip.png" width="280"> | <img src="docs/screenshots/device/route-page.png" width="280"> |
+
 在真机上验证通过的完整链路：
 
 安装 → 权限授予 → 前台服务启动 → GPS 采集 → 表盘刷新 → 锁屏防误触 →
 暂停/继续 → 计圈 → 结束确认 → 自动进详情 → 返回 → 历史列表 →
-GPX 导出（文件写入 + 系统分享面板弹出）
+GPX 导出（文件写入 + 系统分享面板弹出）→ 导入路线 → 沿路线骑行 → 转向提示
+
+路线跟随实测数据：导入 0.88 km 的 L 形路线，骑到 210 m 时表盘显示
+「229 m 右转」，路线页显示剩余 0.67 km、剩余爬升 33 m、完成 23%。
 
 真机测试抓出并修复了三个单测和渲染测试覆盖不到的问题：
 
