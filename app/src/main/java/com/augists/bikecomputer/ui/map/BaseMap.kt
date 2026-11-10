@@ -3,7 +3,10 @@ package com.augists.bikecomputer.ui.map
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -17,18 +20,24 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
 
 /**
- * 天地图底图。
+ * 天地图底图 + 轨迹叠加。
  *
  * 用 MapLibre 渲染天地图的标准 WMTS 栅格瓦片，
- * 地图的样式、交互、离线策略都还在我们手里。
+ * 叠加层用 GeoJSON 字符串直接喂给 MapLibre，不额外引 geojson 依赖。
  */
 @Composable
 fun BaseMap(
     modifier: Modifier = Modifier,
     center: LatLng?,
-    zoom: Double = 15.0,
+    zoom: Double = 16.0,
+    route: List<Pair<Double, Double>> = emptyList(),
+    track: List<Pair<Double, Double>> = emptyList(),
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -37,6 +46,8 @@ fun BaseMap(
         MapLibre.getInstance(context)
         MapView(context).apply { onCreate(null) }
     }
+
+    var style by remember { mutableStateOf<Style?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -60,8 +71,36 @@ fun BaseMap(
     LaunchedEffect(Unit) {
         mapView.getMapAsync { map ->
             val tk = BuildConfig.TIANDITU_TK
-            if (TiandituStyle.hasKey(tk)) {
-                map.setStyle(Style.Builder().fromJson(TiandituStyle.build(tk)))
+            if (!TiandituStyle.hasKey(tk)) return@getMapAsync
+            map.setStyle(Style.Builder().fromJson(TiandituStyle.build(tk))) { loaded ->
+                loaded.addSource(GeoJsonSource(SOURCE_ROUTE, EMPTY))
+                loaded.addLayer(
+                    LineLayer(LAYER_ROUTE, SOURCE_ROUTE).withProperties(
+                        PropertyFactory.lineColor("#FFFFFF"),
+                        PropertyFactory.lineWidth(6f),
+                        PropertyFactory.lineCap("round"),
+                        PropertyFactory.lineJoin("round"),
+                    ),
+                )
+                loaded.addSource(GeoJsonSource(SOURCE_TRACK, EMPTY))
+                loaded.addLayer(
+                    LineLayer(LAYER_TRACK, SOURCE_TRACK).withProperties(
+                        PropertyFactory.lineColor("#00E5FF"),
+                        PropertyFactory.lineWidth(4f),
+                        PropertyFactory.lineCap("round"),
+                        PropertyFactory.lineJoin("round"),
+                    ),
+                )
+                loaded.addSource(GeoJsonSource(SOURCE_POSITION, EMPTY))
+                loaded.addLayer(
+                    CircleLayer(LAYER_POSITION, SOURCE_POSITION).withProperties(
+                        PropertyFactory.circleRadius(8f),
+                        PropertyFactory.circleColor("#1E88E5"),
+                        PropertyFactory.circleStrokeWidth(2.5f),
+                        PropertyFactory.circleStrokeColor("#FFFFFF"),
+                    ),
+                )
+                style = loaded
             }
         }
     }
@@ -75,5 +114,39 @@ fun BaseMap(
         }
     }
 
+    LaunchedEffect(style, route) {
+        val loaded = style ?: return@LaunchedEffect
+        loaded.getSourceAs<GeoJsonSource>(SOURCE_ROUTE)?.setGeoJson(lineGeoJson(route))
+    }
+
+    LaunchedEffect(style, track) {
+        val loaded = style ?: return@LaunchedEffect
+        loaded.getSourceAs<GeoJsonSource>(SOURCE_TRACK)?.setGeoJson(lineGeoJson(track))
+    }
+
+    LaunchedEffect(style, center) {
+        val loaded = style ?: return@LaunchedEffect
+        loaded.getSourceAs<GeoJsonSource>(SOURCE_POSITION)?.setGeoJson(pointGeoJson(center))
+    }
+
     AndroidView(modifier = modifier, factory = { mapView })
+}
+
+private const val SOURCE_ROUTE = "route"
+private const val SOURCE_TRACK = "track"
+private const val SOURCE_POSITION = "position"
+private const val LAYER_ROUTE = "route-line"
+private const val LAYER_TRACK = "track-line"
+private const val LAYER_POSITION = "position-dot"
+private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
+
+private fun lineGeoJson(points: List<Pair<Double, Double>>): String {
+    if (points.size < 2) return EMPTY
+    val coords = points.joinToString(",") { (lat, lon) -> "[$lon,$lat]" }
+    return """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
+}
+
+private fun pointGeoJson(point: LatLng?): String {
+    if (point == null) return EMPTY
+    return """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[${point.longitude},${point.latitude}]}}"""
 }

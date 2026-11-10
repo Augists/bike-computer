@@ -58,6 +58,8 @@ data class UiRideState(
     /** 最近一次定位，供地图页居中 */
     val currentLat: Double? = null,
     val currentLon: Double? = null,
+    /** 本次骑行已走的轨迹点（lat, lon），供地图画线 */
+    val liveTrack: List<Pair<Double, Double>> = emptyList(),
 )
 
 /**
@@ -103,6 +105,9 @@ class RecordingController private constructor(private val app: Context) {
     private var routePoints: List<RoutePoint> = emptyList()
     private var routeName: String? = null
 
+    /** 本次骑行已走的点，用于地图实时画线 */
+    private val liveTrack = mutableListOf<Pair<Double, Double>>()
+
     private val turnAnnouncer = TurnAnnouncer()
     private var voiceCoach: VoiceCoach? = null
     private var voiceCuesEnabled = true
@@ -142,6 +147,7 @@ class RecordingController private constructor(private val app: Context) {
             seq = 0
             lastFlushMs = nowElapsed
             pending.clear()
+            liveTrack.clear()
             dao.upsertRide(RideEntity(id = id, startedAtMs = startWallMs))
 
             loadActiveRoute()
@@ -241,6 +247,7 @@ class RecordingController private constructor(private val app: Context) {
             routeTracker = null
             routePoints = emptyList()
             routeName = null
+            liveTrack.clear()
             turnAnnouncer.reset()
             voiceCoach?.shutdown()
             voiceCoach = null
@@ -302,11 +309,13 @@ class RecordingController private constructor(private val app: Context) {
                 flushPending(force = false)
 
                 val progress = routeTracker?.onFix(fix.lat, fix.lon)
+                liveTrack += fix.lat to fix.lon
                 _state.update {
                     it.copy(
                         routeProgress = progress ?: it.routeProgress,
                         currentLat = fix.lat,
                         currentLon = fix.lon,
+                        liveTrack = if (liveTrack.size % 3 == 0) liveTrack.toList() else it.liveTrack,
                     )
                 }
                 if (progress != null && voiceCuesEnabled) {

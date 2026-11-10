@@ -10,7 +10,7 @@ val tiandituTk: String = rootProject.file("local.properties")
     .takeIf { it.exists() }
     ?.readLines()
     ?.firstOrNull { it.trim().startsWith("tianditu.tk=") }
-    ?.substringAfter("= ")
+    ?.substringAfter("=")
     ?.trim()
     ?: ""
 

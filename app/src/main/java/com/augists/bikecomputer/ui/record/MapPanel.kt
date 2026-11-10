@@ -41,6 +41,8 @@ internal fun MapPage(state: UiRideState) {
             BaseMap(
                 modifier = Modifier.fillMaxSize(),
                 center = center,
+                route = state.routePoints.map { it.lat to it.lon },
+                track = state.liveTrack,
             )
         } else {
             MapKeyHint()

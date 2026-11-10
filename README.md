@@ -108,6 +108,10 @@
 |---|---|
 | <img src="docs/screenshots/device/turn-strip.png" width="280"> | <img src="docs/screenshots/device/route-page.png" width="280"> |
 
+地图页（天地图底图 + 实时轨迹 + 当前位置）：
+
+<img src="docs/screenshots/device/map-riding.png" width="300">
+
 在真机上验证通过的完整链路：
 
 安装 → 权限授予 → 前台服务启动 → GPS 采集 → 表盘刷新 → 锁屏防误触 →
