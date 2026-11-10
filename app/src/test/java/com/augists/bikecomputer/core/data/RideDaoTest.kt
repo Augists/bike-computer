@@ -124,6 +124,58 @@ class RideDaoTest {
     }
 
     @Test
+    fun `统计聚合只算已结束的骑行`() = runBlocking {
+        dao.upsertRide(
+            RideEntity(
+                id = "a", startedAtMs = 1_000L, endedAtMs = 2_000L, finished = true,
+                distanceM = 10_000.0, movingMs = 3_600_000L, ascentM = 100.0,
+                avgMovingSpeedMps = 3.0,
+            ),
+        )
+        dao.upsertRide(
+            RideEntity(
+                id = "b", startedAtMs = 2_000L, endedAtMs = 3_000L, finished = true,
+                distanceM = 20_000.0, movingMs = 7_200_000L, ascentM = 200.0,
+                avgMovingSpeedMps = 4.0,
+            ),
+        )
+        // 还在进行中的骑行不应计入
+        dao.upsertRide(RideEntity(id = "c", startedAtMs = 3_000L, distanceM = 9_999.0))
+
+        assertEquals(2, dao.observeRideCountSince(0L).first())
+        assertEquals(30_000.0, dao.observeDistanceSince(0L).first(), 0.01)
+        assertEquals(10_800_000L, dao.observeMovingMsSince(0L).first())
+        assertEquals(300.0, dao.observeAscentSince(0L).first(), 0.01)
+
+        assertEquals(20_000.0, dao.observeBestDistance().first(), 0.01)
+        assertEquals(200.0, dao.observeBestAscent().first(), 0.01)
+        // 最快均速只统计 5 km 以上的骑行，这两条都超过 5 km
+        assertEquals(4.0, dao.observeBestAvgSpeed().first(), 0.01)
+    }
+
+    @Test
+    fun `时间窗口过滤生效`() = runBlocking {
+        dao.upsertRide(
+            RideEntity(id = "old", startedAtMs = 1_000L, finished = true, distanceM = 5_000.0),
+        )
+        dao.upsertRide(
+            RideEntity(id = "new", startedAtMs = 9_000L, finished = true, distanceM = 7_000.0),
+        )
+
+        assertEquals(2, dao.observeRideCountSince(0L).first())
+        assertEquals(1, dao.observeRideCountSince(5_000L).first())
+        assertEquals(7_000.0, dao.observeDistanceSince(5_000L).first(), 0.01)
+    }
+
+    @Test
+    fun `没有骑行时聚合返回零`() = runBlocking {
+        assertEquals(0, dao.observeRideCountSince(0L).first())
+        assertEquals(0.0, dao.observeDistanceSince(0L).first(), 0.001)
+        assertEquals(0L, dao.observeMovingMsSince(0L).first())
+        assertEquals(0.0, dao.observeBestDistance().first(), 0.001)
+    }
+
+    @Test
     fun `路线可以导入选中与删除`() = runBlocking {
         val blob = byteArrayOf(1, 2, 3, 4)
         dao.upsertRoute(

@@ -42,13 +42,25 @@ import com.augists.bikecomputer.ui.theme.TextSecondary
 fun HistoryScreen(
     onBack: () -> Unit,
     onOpenRide: (String) -> Unit,
+    onOpenStats: () -> Unit,
 ) {
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
     val rides by dao.observeRides().collectAsStateWithLifecycle(initialValue = emptyList())
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(title = stringResource(R.string.history), onBack = onBack)
+        ScreenHeader(
+            title = stringResource(R.string.history),
+            onBack = onBack,
+            action = {
+                Text(
+                    text = "统计",
+                    color = TextSecondary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.clickable(onClick = onOpenStats).padding(12.dp),
+                )
+            },
+        )
 
         if (rides.isEmpty()) {
             Box(
@@ -127,7 +139,11 @@ private fun RideRow(ride: RideEntity, onClick: () -> Unit) {
 }
 
 @Composable
-fun ScreenHeader(title: String, onBack: () -> Unit) {
+fun ScreenHeader(
+    title: String,
+    onBack: () -> Unit,
+    action: (@Composable () -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -143,6 +159,10 @@ fun ScreenHeader(title: String, onBack: () -> Unit) {
         Spacer(Modifier.weight(1f))
         Text(text = title, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.weight(1f))
-        Spacer(Modifier.padding(horizontal = 24.dp))
+        if (action != null) {
+            action()
+        } else {
+            Spacer(Modifier.padding(horizontal = 24.dp))
+        }
     }
 }

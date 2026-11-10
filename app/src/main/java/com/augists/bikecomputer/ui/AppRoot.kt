@@ -13,6 +13,7 @@ import com.augists.bikecomputer.ui.history.RideDetailScreen
 import com.augists.bikecomputer.ui.record.RecordScreen
 import com.augists.bikecomputer.ui.route.RouteScreen
 import com.augists.bikecomputer.ui.settings.SettingsScreen
+import com.augists.bikecomputer.ui.stats.StatsScreen
 import com.augists.bikecomputer.ui.theme.Bg
 import com.augists.bikecomputer.ui.theme.BikeComputerTheme
 
@@ -21,6 +22,7 @@ object Routes {
     const val HISTORY = "history"
     const val SETTINGS = "settings"
     const val ROUTES = "routes"
+    const val STATS = "stats"
     const val RIDE_DETAIL = "ride/{rideId}"
 
     fun rideDetail(rideId: String) = "ride/$rideId"
@@ -50,6 +52,7 @@ fun AppRoot() {
                     HistoryScreen(
                         onBack = { navController.popBackStack() },
                         onOpenRide = { id -> navController.navigate(Routes.rideDetail(id)) },
+                        onOpenStats = { navController.navigate(Routes.STATS) },
                     )
                 }
                 composable(Routes.RIDE_DETAIL) { entry ->
@@ -63,6 +66,9 @@ fun AppRoot() {
                 }
                 composable(Routes.ROUTES) {
                     RouteScreen(onBack = { navController.popBackStack() })
+                }
+                composable(Routes.STATS) {
+                    StatsScreen(onBack = { navController.popBackStack() })
                 }
             }
         }
