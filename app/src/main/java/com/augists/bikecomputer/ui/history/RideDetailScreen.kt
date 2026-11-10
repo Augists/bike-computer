@@ -19,8 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +43,7 @@ import com.augists.bikecomputer.core.export.GpxExport
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.ui.theme.Accent
 import com.augists.bikecomputer.ui.theme.LabelStyle
+import com.augists.bikecomputer.ui.theme.Danger
 import com.augists.bikecomputer.ui.theme.SurfaceDark
 import com.augists.bikecomputer.ui.theme.TextPrimary
 import com.augists.bikecomputer.ui.theme.TextSecondary
@@ -57,6 +60,7 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
     val ride by dao.observeRide(rideId).collectAsStateWithLifecycle(initialValue = null)
     val points by dao.observePoints(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
     val laps by dao.observeLaps(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(title = ride?.name?.ifEmpty { "骑行详情" } ?: "骑行详情", onBack = onBack)
@@ -124,8 +128,39 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
                     }
                 },
             )
+
+            Spacer(Modifier.height(12.dp))
+            DeleteButton(onClick = { showDeleteConfirm = true })
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    if (showDeleteConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除这条记录？") },
+            text = { Text("轨迹点、分段和统计数据都会一起删除，无法恢复。") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                dao.deletePoints(rideId)
+                                dao.deleteLaps(rideId)
+                                dao.deleteRide(rideId)
+                            }
+                            onBack()
+                        }
+                    },
+                ) { Text("删除", color = Danger) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 }
 
@@ -279,6 +314,25 @@ private fun ExportButton(onExport: () -> Unit) {
             color = Accent,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun DeleteButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Danger.copy(alpha = 0.10f))
+            .clickable(onClick = onClick)
+            .padding(vertical = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "删除这条记录",
+            color = Danger,
+            fontSize = 15.sp,
         )
     }
 }
