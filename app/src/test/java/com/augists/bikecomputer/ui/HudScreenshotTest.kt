@@ -97,6 +97,7 @@ class HudScreenshotTest {
                 onHistory = {},
                 onSettings = {},
                 onRoutes = {},
+                onNavigate = {},
             )
         }
     }

@@ -14,6 +14,15 @@ val tiandituTk: String = rootProject.file("local.properties")
     ?.trim()
     ?: ""
 
+// 高德 Web 服务 key：目的地搜索与骑行路径规划用
+val amapWebKey: String = rootProject.file("local.properties")
+    .takeIf { it.exists() }
+    ?.readLines()
+    ?.firstOrNull { it.trim().startsWith("amap.web.key=") }
+    ?.substringAfter("=")
+    ?.trim()
+    ?: ""
+
 android {
     namespace = "com.augists.bikecomputer"
     compileSdk = 35
@@ -27,6 +36,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh", "en")
         buildConfigField("String", "TIANDITU_TK", "\"$tiandituTk\"")
+        buildConfigField("String", "AMAP_WEB_KEY", "\"$amapWebKey\"")
         // 只保留手机使用的 ARM 架构：MapLibre 的原生库如果四种全打进去会让包体翻好几倍
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

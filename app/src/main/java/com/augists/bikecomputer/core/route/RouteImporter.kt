@@ -12,7 +12,11 @@ import java.util.UUID
 sealed class RouteImportResult {
     abstract fun message(): String
 
-    data class Success(val name: String, val distanceM: Double) : RouteImportResult() {
+    data class Success(
+        val id: String,
+        val name: String,
+        val distanceM: Double,
+    ) : RouteImportResult() {
         override fun message(): String = "已导入：$name（${Formatters.distance(distanceM)} km）"
     }
 
@@ -58,13 +62,22 @@ object RouteImporter {
 
             val route = runCatching { GpxParser.parseBytes(bytes) }.getOrNull()
                 ?: return@withContext RouteImportResult.Failure("不是有效的 GPX（至少需要 2 个点）")
+            saveRoute(dao, route)
+        }
+
+    /** 把一条已经构建好的路线落库（导航规划出来的路线也走这里）。 */
+    suspend fun saveRoute(dao: RideDao, route: Route): RouteImportResult =
+        withContext(Dispatchers.IO) {
+            if (route.points.size < 2) {
+                return@withContext RouteImportResult.Failure("路线点太少")
+            }
             if (route.totalDistanceM < MIN_DISTANCE_M) {
                 return@withContext RouteImportResult.Failure("路线太短了")
             }
-
+            val id = UUID.randomUUID().toString()
             dao.upsertRoute(
                 RouteEntity(
-                    id = UUID.randomUUID().toString(),
+                    id = id,
                     name = route.name,
                     totalDistanceM = route.totalDistanceM,
                     totalAscentM = route.totalAscentM,
@@ -72,6 +85,6 @@ object RouteImporter {
                     pointsBlob = RouteCodec.encode(route.points),
                 ),
             )
-            RouteImportResult.Success(route.name, route.totalDistanceM)
+            RouteImportResult.Success(id, route.name, route.totalDistanceM)
         }
 }

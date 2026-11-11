@@ -74,6 +74,7 @@ fun RecordScreen(
     onOpenSettings: () -> Unit,
     onOpenRideDetail: (String) -> Unit,
     onOpenRoutes: () -> Unit,
+    onOpenNavigate: () -> Unit,
 ) {
     val context = LocalContext.current
     val controller = remember { RecordingController.get(context) }
@@ -162,6 +163,7 @@ fun RecordScreen(
                 onHistory = onOpenHistory,
                 onSettings = onOpenSettings,
                 onRoutes = onOpenRoutes,
+                onNavigate = onOpenNavigate,
             )
         } else {
             RidingContent(
@@ -206,12 +208,19 @@ internal fun IdleContent(
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     onRoutes: () -> Unit,
+    onNavigate: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             horizontalArrangement = Arrangement.End,
         ) {
+            Text(
+                text = "导航",
+                color = TextSecondary,
+                fontSize = 15.sp,
+                modifier = Modifier.clickable(onClick = onNavigate).padding(12.dp),
+            )
             Text(
                 text = "路线",
                 color = TextSecondary,
