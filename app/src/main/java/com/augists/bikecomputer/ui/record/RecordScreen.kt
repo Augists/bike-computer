@@ -82,6 +82,11 @@ fun RecordScreen(
     val state by controller.state.collectAsStateWithLifecycle()
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
 
+    // 首页显示当前跟随的路线，让用户知道"开始骑行"会跟着哪条路走
+    val dao = remember { com.augists.bikecomputer.core.data.AppDatabase.get(context).rideDao() }
+    val routes by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeRoute = routes.firstOrNull { it.active }
+
     var locked by rememberSaveable { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
     var hasLocationPermission by remember {
@@ -164,6 +169,8 @@ fun RecordScreen(
                 onSettings = onOpenSettings,
                 onRoutes = onOpenRoutes,
                 onNavigate = onOpenNavigate,
+                activeRouteName = activeRoute?.name,
+                activeRouteDistanceM = activeRoute?.totalDistanceM ?: 0.0,
             )
         } else {
             RidingContent(
@@ -209,6 +216,8 @@ internal fun IdleContent(
     onSettings: () -> Unit,
     onRoutes: () -> Unit,
     onNavigate: () -> Unit,
+    activeRouteName: String? = null,
+    activeRouteDistanceM: Double = 0.0,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(
@@ -278,6 +287,15 @@ internal fun IdleContent(
                     color = Accent,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Medium,
+                )
+            }
+            if (activeRouteName != null) {
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = "跟随路线：$activeRouteName · ${Formatters.distance(activeRouteDistanceM)} km",
+                    style = LabelStyle,
+                    color = Amber,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
