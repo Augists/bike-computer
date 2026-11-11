@@ -304,3 +304,53 @@ GPX 文件
 
 数据库版本从 1 升到 2，走 `MIGRATION_1_2` 建表，**不清空已有骑行记录**。
 
+---
+
+## 11. 地图模块（已实现）
+
+### 选型过程
+
+国内的实际情况决定了不能用 OSM 系瓦片：实测设备访问 `tile.openstreetmap.org`
+100% 丢包。最终选了**天地图**，原因是它和我们「MapLibre 自渲染 + 可插拔瓦片源」
+的架构天然契合：
+
+- 天地图提供标准 WMTS **栅格瓦片**，可以直接作为 MapLibre 的 raster source
+- 有审图号，合规路径清晰
+- 栅格瓦片离线就是下载图片，简单可控
+- 以后要换高德/四维图新，只改 `TiandituStyle` 一个文件
+
+没选高德 SDK 的原因：它确实提供现成的骑行路径规划，但会把界面绑死在闭源 AAR 上，
+导航 UI 改不动，而我们已经自己做了一套路线渲染和转向提示。
+
+### 关键实现
+
+```
+local.properties (gitignored)
+  → build.gradle.kts 读出 tianditu.tk
+  → BuildConfig.TIANDITU_TK（源码里没有明文）
+  → TiandituStyle.build() 生成样式 JSON
+  → MapLibre setStyle()
+```
+
+- **两层瓦片**：`vec_w` 底图 + `cva_w` 注记，少一层地图上就没有文字
+- **叠加层用 GeoJSON 字符串**直接喂给 `GeoJsonSource`，不额外引 geojson 依赖
+- **view 生命周期**手动桥接到 MapLibre `MapView`（onStart/onResume/onPause/onStop/onDestroy）
+- **详情页的地图禁用手势**：它嵌在可滚动页面里，允许拖动会和页面滚动打架
+
+### 踩过的坑
+
+| 坑 | 现象 | 解决 |
+|---|---|---|
+| MapLibre 13.x 不兼容 | `metadata is 2.2.0, expected 2.0.0` | 降到 11.13.5（Kotlin 2.0 编译的版本） |
+| 浏览器端 key 不能用 | HTTP 418 / `权限类型错误 301012` | 改用**服务端**类型 key |
+| key 解析带前缀 | URL 里 tk 变成 `tianditu.tk=xxx` | `substringAfter("=")` 而不是 `"= "` |
+| 包体暴涨 | 加地图后 10 MB → 61 MB | `abiFilters` 只保留 arm64/armv7，降到 33 MB |
+
+### 还没做的
+
+**离线地图**：MapLibre 的 `OfflineManager` 要求样式托管在 URL 上，
+而我们的样式是内联 JSON。要做离线需要改走「自定义协议 + 本地瓦片服务」，
+或者在应用内起一个本地 HTTP 服务做写穿缓存（还要处理 Android 的明文流量限制）。
+这是一块独立的工作，暂未实现。
+
+

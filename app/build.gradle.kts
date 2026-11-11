@@ -73,6 +73,13 @@ android {
             isReturnDefaultValues = true
         }
     }
+
+    lint {
+        // lint 分析测试源码时会在 MapLibre/Robolectric 的类路径上崩溃（lint 自身的问题），
+        // 测试代码由编译器和测试本身保证正确性
+        checkTestSources = false
+        abortOnError = true
+    }
 }
 
 dependencies {
