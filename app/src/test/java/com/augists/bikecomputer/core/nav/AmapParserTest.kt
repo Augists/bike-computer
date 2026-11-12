@@ -49,21 +49,38 @@ class AmapParserTest {
           "route": {
             "origin": "116.481028,39.989643",
             "destination": "116.481500,39.989700",
-            "distance": "300",
-            "duration": "90",
-            "steps": [
+            "paths": [
               {
-                "instruction": "向北骑行100米",
-                "road_name": "长安街",
-                "step_distance": "100",
-                "polyline": "116.481028,39.989643;116.481100,39.989700"
-              },
-              {
-                "instruction": "向东骑行200米",
-                "road_name": "某路",
-                "step_distance": "200",
-                "polyline": "116.481100,39.989700;116.481500,39.989700"
+                "distance": "300",
+                "duration": "90",
+                "steps": [
+                  {
+                    "instruction": "向北骑行100米",
+                    "road_name": "长安街",
+                    "step_distance": 100,
+                    "polyline": "116.481028,39.989643;116.481100,39.989700"
+                  },
+                  {
+                    "instruction": "向东骑行200米",
+                    "road_name": "某路",
+                    "step_distance": 200,
+                    "polyline": "116.481100,39.989700;116.481500,39.989700"
+                  }
+                ]
               }
+            ]
+          }
+        }
+    """.trimIndent()
+
+    /** v3 老结构：steps 直接在 route 下面 */
+    private val legacyRouteJson = """
+        {
+          "status": "1",
+          "info": "OK",
+          "route": {
+            "steps": [
+              {"instruction": "向北", "polyline": "116.481028,39.989643;116.481100,39.989700"}
             ]
           }
         }
@@ -141,5 +158,12 @@ class AmapParserTest {
             thrown = true
         }
         assertTrue(thrown)
+    }
+
+    @Test
+    fun `兼容 v3 的 route_steps 结构`() {
+        val route = AmapParser.parseBikeRoute(legacyRouteJson, "旧结构")
+        assertEquals(2, route.points.size)
+        assertEquals("旧结构", route.name)
     }
 }

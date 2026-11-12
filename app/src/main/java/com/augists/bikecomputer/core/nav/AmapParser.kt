@@ -40,10 +40,14 @@ object AmapParser {
     }
 
     /**
-     * 解析骑行路径规划（/v5/direction/bicycling）。
+     * 解析骑行路径规划。
      *
-     * steps[].polyline 是一串 "lon,lat;lon,lat;..."，
-     * 把所有 step 的点拼起来就是整条路线；坐标统一转成 WGS-84。
+     * 注意高德有两套响应结构：
+     *  - v5：route.paths[0].steps（现在用的就是这套）
+     *  - v3：route.steps
+     * 两种都兼容，免得哪天接口回退。
+     *
+     * steps[].polyline 是 "lon,lat;lon,lat;..."，把各段拼起来就是整条路线。
      */
     fun parseBikeRoute(json: String, routeName: String): Route {
         val root = JSONObject(json)
@@ -51,9 +55,8 @@ object AmapParser {
         val routeObj = root.optJSONObject("route")
             ?: throw NavException.NotFound("没有返回路线")
 
-        val steps = routeObj.optJSONArray("steps")
+        val steps = extractSteps(routeObj)
             ?: throw NavException.NotFound("路线没有分段")
-        if (steps.length() == 0) throw NavException.NotFound("路线没有分段")
 
         val points = ArrayList<RoutePoint>(256)
         for (i in 0 until steps.length()) {
@@ -76,6 +79,18 @@ object AmapParser {
             name = routeName,
             points = points,
         )
+    }
+
+    /** v5 的 steps 藏在 route.paths[0] 里，v3 直接在 route.steps。 */
+    private fun extractSteps(routeObj: JSONObject): org.json.JSONArray? {
+        val paths = routeObj.optJSONArray("paths")
+        if (paths != null && paths.length() > 0) {
+            val steps = paths.optJSONObject(0)?.optJSONArray("steps")
+            if (steps != null && steps.length() > 0) return steps
+        }
+        val direct = routeObj.optJSONArray("steps")
+        if (direct != null && direct.length() > 0) return direct
+        return null
     }
 
     /** 解析 "lon,lat" 形式的坐标串。 */

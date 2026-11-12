@@ -124,6 +124,9 @@ class RecordingController private constructor(private val app: Context) {
     private var destinationName: String = ""
     private var rerouting = false
 
+    /** 有多少个界面正在用"定位预览" */
+    private var previewUsers = 0
+
     private val _state = MutableStateFlow(UiRideState())
     val state: StateFlow<UiRideState> = _state.asStateFlow()
 
@@ -134,6 +137,13 @@ class RecordingController private constructor(private val app: Context) {
         scope.launch { recoverDanglingRides() }
         gpsJob = scope.launch {
             locationSource.status.collect { gps -> _state.update { it.copy(gps = gps) } }
+        }
+        // 不管在不在记录骑行，都要把当前位置同步到状态里——
+        // 导航页在"定位预览"模式下就要用当前位置去规划路线。
+        scope.launch {
+            locationSource.fixes.collect { fix ->
+                _state.update { it.copy(currentLat = fix.lat, currentLon = fix.lon) }
+            }
         }
     }
 
@@ -289,16 +299,19 @@ class RecordingController private constructor(private val app: Context) {
 
     /**
      * 未开始骑行时也监听定位，让用户在上车前就能看到 GPS 信号是否就绪。
-     * 已经是记录状态时什么都不做。
+     * 用引用计数是因为导航页和首页可能同时存在（切换时旧页面的 onDispose
+     * 可能晚于新页面的启动），计数能避免一个页面把另一个关掉。
      */
     fun startGpsPreview() {
         if (isRecording) return
+        previewUsers += 1
         locationSource.start()
     }
 
     fun stopGpsPreview() {
         if (isRecording) return
-        locationSource.stop()
+        previewUsers = (previewUsers - 1).coerceAtLeast(0)
+        if (previewUsers == 0) locationSource.stop()
     }
 
     /**
