@@ -13,16 +13,24 @@ import java.util.Locale
  */
 class VoiceCoach(private val appContext: Context) {
 
+    private companion object {
+        const val TAG = "VoiceCoach"
+    }
+
     private var tts: TextToSpeech? = null
     private var ready = false
     private var initializing = false
 
     fun speak(text: String) {
         ensureInitialized()
-        if (!ready) return
-        runCatching {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "turn")
+        if (!ready) {
+            android.util.Log.d(TAG, "语音引擎未就绪，跳过播报：$text")
+            return
         }
+        val result = runCatching {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "turn")
+        }.getOrNull()
+        android.util.Log.i(TAG, "播报：$text (result=$result)")
     }
 
     private fun ensureInitialized() {
@@ -43,6 +51,7 @@ class VoiceCoach(private val appContext: Context) {
                     .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
                 ready = localeResult != TextToSpeech.LANG_MISSING_DATA &&
                     localeResult != TextToSpeech.LANG_NOT_SUPPORTED
+                android.util.Log.i(TAG, "TTS 初始化：ready=$ready localeResult=$localeResult")
                 if (ready) {
                     runCatching { engine.setSpeechRate(1.05f) }
                 }

@@ -85,6 +85,7 @@ class RecordingController private constructor(private val app: Context) {
 
         private const val FLUSH_INTERVAL_MS = 4_000L
         private const val FLUSH_BATCH = 15
+        private const val TAG = "RideNav"
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -406,6 +407,7 @@ class RecordingController private constructor(private val app: Context) {
         val toLon = destinationLon ?: return
         if (rerouting) return
         rerouting = true
+        android.util.Log.i(TAG, "偏航重算：从 ($fromLat,$fromLon) 到 ($toLat,$toLon)")
         scope.launch {
             try {
                 val newRoute = runCatching {
@@ -418,7 +420,10 @@ class RecordingController private constructor(private val app: Context) {
                     _state.update {
                         it.copy(routePoints = routePoints, routeName = destinationName)
                     }
+                    android.util.Log.i(TAG, "重算成功：新路线 ${newRoute.totalDistanceM.toInt()} 米")
                     speak("已重新规划路线")
+                } else {
+                    android.util.Log.w(TAG, "重算失败：没有拿到有效路线")
                 }
             } finally {
                 rerouting = false
