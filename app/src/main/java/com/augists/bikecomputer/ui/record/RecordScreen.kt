@@ -75,6 +75,7 @@ fun RecordScreen(
     onOpenRideDetail: (String) -> Unit,
     onOpenRoutes: () -> Unit,
     onOpenNavigate: () -> Unit,
+    onOpenRoutePreview: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val controller = remember { RecordingController.get(context) }
@@ -171,6 +172,9 @@ fun RecordScreen(
                 onNavigate = onOpenNavigate,
                 activeRouteName = activeRoute?.name,
                 activeRouteDistanceM = activeRoute?.totalDistanceM ?: 0.0,
+                onOpenActiveRoute = activeRoute?.let {
+                    { onOpenRoutePreview(it.id) }
+                },
             )
         } else {
             RidingContent(
@@ -218,6 +222,7 @@ internal fun IdleContent(
     onNavigate: () -> Unit,
     activeRouteName: String? = null,
     activeRouteDistanceM: Double = 0.0,
+    onOpenActiveRoute: (() -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(
@@ -296,6 +301,11 @@ internal fun IdleContent(
                     style = LabelStyle,
                     color = Amber,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clickable(enabled = onOpenActiveRoute != null) {
+                            onOpenActiveRoute?.invoke()
+                        }
+                        .padding(8.dp),
                 )
             }
         }

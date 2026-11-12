@@ -2,6 +2,7 @@ package com.augists.bikecomputer.service
 
 import android.content.Context
 import android.os.SystemClock
+import com.augists.bikecomputer.BuildConfig
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.LapEntity
 import com.augists.bikecomputer.core.data.RideEntity
@@ -13,6 +14,9 @@ import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.LapRecord
 import com.augists.bikecomputer.core.model.RidePhase
 import com.augists.bikecomputer.core.model.RideSnapshot
+import com.augists.bikecomputer.core.nav.AmapRoutingProvider
+import com.augists.bikecomputer.core.nav.RerouteDecider
+import com.augists.bikecomputer.core.nav.RoutingProvider
 import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.core.recorder.RecorderEvent
 import com.augists.bikecomputer.core.recorder.RideConfig
@@ -112,6 +116,14 @@ class RecordingController private constructor(private val app: Context) {
     private var voiceCoach: VoiceCoach? = null
     private var voiceCuesEnabled = true
 
+    /** 偏航重算：走错路时自动重新规划到目的地 */
+    private val rerouteDecider = RerouteDecider()
+    private var routingProvider: RoutingProvider? = null
+    private var destinationLat: Double? = null
+    private var destinationLon: Double? = null
+    private var destinationName: String = ""
+    private var rerouting = false
+
     private val _state = MutableStateFlow(UiRideState())
     val state: StateFlow<UiRideState> = _state.asStateFlow()
 
@@ -175,10 +187,23 @@ class RecordingController private constructor(private val app: Context) {
             routeTracker = RouteTracker(
                 Route(entity.id, entity.name, points),
             )
+            // 目的地 = 路线终点，偏航时朝它重算
+            destinationLat = points.last().lat
+            destinationLon = points.last().lon
+            destinationName = entity.name
+            rerouteDecider.reset()
+            routingProvider = if (BuildConfig.AMAP_WEB_KEY.isNotBlank()) {
+                AmapRoutingProvider(BuildConfig.AMAP_WEB_KEY)
+            } else {
+                null
+            }
         } else {
             routeName = null
             routePoints = emptyList()
             routeTracker = null
+            destinationLat = null
+            destinationLon = null
+            routingProvider = null
         }
     }
 
@@ -249,6 +274,10 @@ class RecordingController private constructor(private val app: Context) {
             routeName = null
             liveTrack.clear()
             turnAnnouncer.reset()
+            rerouteDecider.reset()
+            routingProvider = null
+            destinationLat = null
+            destinationLon = null
             voiceCoach?.shutdown()
             voiceCoach = null
             _state.value = UiRideState(
@@ -326,6 +355,15 @@ class RecordingController private constructor(private val app: Context) {
                     }
                 }
 
+                // 走错路了就重新规划（有持续时间和冷却保护）
+                if (progress != null &&
+                    routingProvider != null &&
+                    destinationLat != null &&
+                    rerouteDecider.shouldReroute(progress.offRouteM, now)
+                ) {
+                    maybeReroute(fix.lat, fix.lon)
+                }
+
                 publish()
             }
         }
@@ -345,8 +383,43 @@ class RecordingController private constructor(private val app: Context) {
         _state.update { it.copy(phase = recorder.phase) }
     }
 
-    private fun publish() {
-        val snapshot = recorder.snapshot(SystemClock.elapsedRealtime())
+    /**
+     * 偏航重算：从当前位置重新规划到目的地，成功后替换跟随路线。
+     * 整个请求在独立协程里跑，失败就保持原路线。
+     */
+    private fun maybeReroute(fromLat: Double, fromLon: Double) {
+        val provider = routingProvider ?: return
+        val toLat = destinationLat ?: return
+        val toLon = destinationLon ?: return
+        if (rerouting) return
+        rerouting = true
+        scope.launch {
+            try {
+                val newRoute = runCatching {
+                    provider.planBikeRoute(fromLat, fromLon, toLat, toLon, destinationName)
+                }.getOrNull()
+                if (newRoute != null && newRoute.points.size >= 2) {
+                    routePoints = newRoute.points
+                    routeTracker = RouteTracker(newRoute)
+                    turnAnnouncer.reset()
+                    _state.update {
+                        it.copy(routePoints = routePoints, routeName = destinationName)
+                    }
+                    speak("已重新规划路线")
+                }
+            } finally {
+                rerouting = false
+            }
+        }
+    }
+
+    private fun speak(text: String) {
+        if (!voiceCuesEnabled) return
+        val coach = voiceCoach ?: VoiceCoach(app).also { voiceCoach = it }
+        coach.speak(text)
+    }
+
+    private fun publish() {        val snapshot = recorder.snapshot(SystemClock.elapsedRealtime())
         _state.update {
             it.copy(
                 phase = recorder.phase,

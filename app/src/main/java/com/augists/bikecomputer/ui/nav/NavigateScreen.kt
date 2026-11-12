@@ -65,7 +65,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun NavigateScreen(
     onBack: () -> Unit,
-    onPlanned: () -> Unit,
+    onPlanned: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
@@ -146,7 +146,7 @@ fun NavigateScreen(
                             dao.clearActiveRoute()
                             dao.setActiveRoute(saved.id)
                         }
-                        onPlanned()
+                        onPlanned(saved.id)
                     }
                     is RouteImportResult.Failure -> showMessage(saved.reason, true)
                 }

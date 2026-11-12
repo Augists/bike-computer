@@ -11,6 +11,7 @@ import androidx.navigation.compose.rememberNavController
 import com.augists.bikecomputer.ui.history.HistoryScreen
 import com.augists.bikecomputer.ui.history.RideDetailScreen
 import com.augists.bikecomputer.ui.nav.NavigateScreen
+import com.augists.bikecomputer.ui.nav.RoutePreviewScreen
 import com.augists.bikecomputer.ui.record.RecordScreen
 import com.augists.bikecomputer.ui.route.RouteScreen
 import com.augists.bikecomputer.ui.settings.SettingsScreen
@@ -25,6 +26,9 @@ object Routes {
     const val ROUTES = "routes"
     const val STATS = "stats"
     const val NAVIGATE = "navigate"
+    const val ROUTE_PREVIEW = "route_preview/{routeId}"
+
+    fun routePreview(routeId: String) = "route_preview/$routeId"
     const val RIDE_DETAIL = "ride/{rideId}"
 
     fun rideDetail(rideId: String) = "ride/$rideId"
@@ -49,6 +53,7 @@ fun AppRoot() {
                         onOpenRideDetail = { id -> navController.navigate(Routes.rideDetail(id)) },
                         onOpenRoutes = { navController.navigate(Routes.ROUTES) },
                         onOpenNavigate = { navController.navigate(Routes.NAVIGATE) },
+                        onOpenRoutePreview = { id -> navController.navigate(Routes.routePreview(id)) },
                     )
                 }
                 composable(Routes.HISTORY) {
@@ -76,7 +81,16 @@ fun AppRoot() {
                 composable(Routes.NAVIGATE) {
                     NavigateScreen(
                         onBack = { navController.popBackStack() },
-                        onPlanned = {
+                        onPlanned = { routeId ->
+                            navController.navigate(Routes.routePreview(routeId))
+                        },
+                    )
+                }
+                composable(Routes.ROUTE_PREVIEW) { entry ->
+                    RoutePreviewScreen(
+                        routeId = entry.arguments?.getString("routeId").orEmpty(),
+                        onBack = { navController.popBackStack() },
+                        onStart = {
                             navController.popBackStack(Routes.RECORD, inclusive = false)
                         },
                     )
