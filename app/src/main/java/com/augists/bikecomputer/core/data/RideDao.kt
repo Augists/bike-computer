@@ -25,6 +25,10 @@ interface RideDao {
     @Query("SELECT * FROM rides ORDER BY startedAtMs DESC")
     fun observeRides(): Flow<List<RideEntity>>
 
+    /** 首页"上次骑行"卡片：只取最近一条已结束、且真的骑出去过的记录。 */
+    @Query("SELECT * FROM rides WHERE finished = 1 AND distanceM >= 10.0 ORDER BY startedAtMs DESC LIMIT 1")
+    fun observeLastRide(): Flow<RideEntity?>
+
     @Query("SELECT * FROM rides WHERE id = :id")
     fun observeRide(id: String): Flow<RideEntity?>
 

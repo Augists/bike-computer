@@ -90,6 +90,8 @@ fun RecordScreen(
     val dao = remember { com.augists.bikecomputer.core.data.AppDatabase.get(context).rideDao() }
     val routes by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = emptyList())
     val activeRoute = routes.firstOrNull { it.active }
+    // 首页顺便显示一下上次骑了多少，打开 app 就有个参照
+    val lastRide by dao.observeLastRide().collectAsStateWithLifecycle(initialValue = null)
 
     var locked by rememberSaveable { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
@@ -223,6 +225,12 @@ fun RecordScreen(
                 onOpenActiveRoute = activeRoute?.let {
                     { onOpenRoutePreview(it.id) }
                 },
+                lastRideSummary = lastRide?.let { ride ->
+                    "${Formatters.rideTitle(ride.startedAtMs)} · " +
+                        "${Formatters.distance(ride.distanceM)} km · " +
+                        Formatters.duration(ride.movingMs)
+                },
+                onOpenLastRide = lastRide?.let { ride -> { onOpenRideDetail(ride.id) } },
                 onRequestPermission = requestLocationPermission,
                 onOpenLocationSettings = openLocationSettings,
                 onRetryLocation = { controller.restartLocation() },
@@ -286,6 +294,8 @@ internal fun IdleContent(
     onOpenLocationSettings: () -> Unit = {},
     onRetryLocation: () -> Unit = {},
     coarseOnly: Boolean = false,
+    lastRideSummary: String? = null,
+    onOpenLastRide: (() -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(
@@ -365,6 +375,20 @@ internal fun IdleContent(
                     modifier = Modifier
                         .clickable(enabled = onOpenActiveRoute != null) {
                             onOpenActiveRoute?.invoke()
+                        }
+                        .padding(8.dp),
+                )
+            }
+            if (lastRideSummary != null) {
+                Spacer(Modifier.height(if (activeRouteName != null) 8.dp else 20.dp))
+                Text(
+                    text = "上次骑行：$lastRideSummary",
+                    style = LabelStyle,
+                    color = TextSecondary.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clickable(enabled = onOpenLastRide != null) {
+                            onOpenLastRide?.invoke()
                         }
                         .padding(8.dp),
                 )
