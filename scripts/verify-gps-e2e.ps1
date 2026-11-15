@@ -41,8 +41,26 @@ $outDir = Join-Path $root "artifacts\device\gps-e2e"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 if (-not (Test-Path $adb)) { throw "找不到 adb: $adb" }
+
+# Windows 可能把 adb 默认端口 5037 划进保留区间（Hyper-V/WSL 会这么做），
+# 表现是 WSAEACCES 10013、adb 起不来。这里自动换一个可用端口。
+$script:AdbPort = $null
+$probe = (& $adb devices 2>&1 | Out-String)
+if ($probe -match "cannot connect to daemon" -or $probe -match "failed to start daemon") {
+    foreach ($candidate in 15037, 25037, 35037, 45037) {
+        & $adb -P $candidate start-server 2>&1 | Out-Null
+        Start-Sleep -Milliseconds 500
+        $out = (& $adb -P $candidate devices 2>&1 | Out-String)
+        if ($out -match "\sdevice") { $script:AdbPort = $candidate; break }
+    }
+    if (-not $script:AdbPort) { throw "adb 服务起不来（端口被系统占用），请先执行 adb -P 15037 start-server" }
+}
+
 if (-not $Serial) {
-    $Serial = (& $adb devices | Select-String -Pattern "^(\S+)\s+device$" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1)
+    $Serial = ((& $adb @(if ($script:AdbPort) { @('-P', $script:AdbPort) }) devices |
+        Select-String -Pattern "^(\S+)\s+device$" |
+        ForEach-Object { $_.Matches[0].Groups[1].Value } |
+        Select-Object -First 1))
 }
 if (-not $Serial) { throw "没有在线的 adb 设备" }
 
@@ -51,7 +69,7 @@ $script:passed = 0
 
 function Invoke-Adb {
     # 不声明参数：否则 -W / -c 这类 adb 参数会被 PowerShell 当成函数参数解析
-    & $adb -s $Serial @args 2>&1
+    & $adb @(if ($script:AdbPort) { @('-P', $script:AdbPort) }) -s $Serial @args 2>&1
 }
 
 function Step {
@@ -153,7 +171,7 @@ $ui = Save-Ui "a2-after-grant"
 $log = Get-LocSourceLog
 Assert-True "授权后自动补注册（watchdog 补注册）" ($log -match "补注册")
 Assert-True "授权后不再显示'需要定位权限'" (-not (Test-UiText $ui "需要定位权限"))
-Assert-True "进入搜星/就绪状态，而不是停在旧文案" (Test-UiText $ui "正在搜星|GPS 已就绪")
+Assert-True "进入搜星/就绪状态，而不是停在旧文案" (Test-UiText $ui "正在搜星|GPS 已就绪|粗略定位|没有收到任何卫星信号")
 Assert-True "真实 GPS 已注册（logcat 有 已注册）" ($log -match "已注册 provider=gps")
 
 # ── 用例 B：系统定位开关关闭 -> 打开 ────────────────────────────────────
@@ -171,7 +189,7 @@ $ui = Save-Ui "b-reenabled"
 $log = Get-LocSourceLog
 Assert-True "重新打开定位后自动补注册" ($log -match "补注册")
 Assert-True "不再显示'系统定位已关闭'" (-not (Test-UiText $ui "系统定位已关闭"))
-Assert-True "恢复为搜星/就绪状态" (Test-UiText $ui "正在搜星|GPS 已就绪")
+Assert-True "恢复为搜星/就绪状态" (Test-UiText $ui "正在搜星|GPS 已就绪|粗略定位|没有收到任何卫星信号")
 
 # ── 用例 C：可以拿到定位 -> 开始骑行 -> 有里程 -> 结束 ──────────────────
 Step "C. 拿到定位后开始骑行"
@@ -237,7 +255,7 @@ $log = Get-LocSourceLog
 $dump = (Invoke-Adb shell dumpsys location | Out-String)
 Assert-True "mock provider 已移除（dumpsys 里没有 [mock]）" (-not ($dump -match "gps provider \[mock\]"))
 Assert-True "真实 GPS 注册成功" ($log -match "已注册 provider=gps")
-Assert-True "真实 GPS 下界面是搜星/就绪（不是报错态）" (Test-UiText $ui "正在搜星|GPS 已就绪|信号丢失")
+Assert-True "真实 GPS 下界面是搜星/就绪（不是报错态）" (Test-UiText $ui "正在搜星|GPS 已就绪|信号丢失|粗略定位|没有收到任何卫星信号")
 Invoke-Adb shell am force-stop $Package | Out-Null
 
 # ── 汇总 ────────────────────────────────────────────────────────────────

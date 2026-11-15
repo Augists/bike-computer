@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.augists.bikecomputer.BuildConfig
 import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.LocationFix
 import kotlinx.coroutines.channels.BufferOverflow
@@ -57,7 +58,7 @@ class AndroidLocationSource(private val context: Context) {
     val status: StateFlow<GpsStatus> = _status.asStateFlow()
 
     private var running = false
-    private var activeProvider: String? = null
+    private val activeProviders = mutableSetOf<String>()
     private var lastGnssLogMs = 0L
     /** 连续 0 信号的起点，用于判断"这里根本收不到信号" */
     private var zeroSignalSinceMs = 0L
@@ -78,9 +79,9 @@ class AndroidLocationSource(private val context: Context) {
         }
 
         override fun onProviderDisabled(provider: String) {
-            // 当前 provider 被关掉后，注册大概率已经失效；清空后由 watchdog
-            // 重新挑选可用的 provider，重开定位时才能自动恢复。
-            if (provider == activeProvider) activeProvider = null
+            // 当前 provider 被关掉后，注册大概率已经失效；从活跃集合里移除，
+            // 由 watchdog 重新挑选可用的 provider，重开定位时才能自动恢复。
+            activeProviders.remove(provider)
             refreshAvailability()
         }
     }
@@ -182,14 +183,14 @@ class AndroidLocationSource(private val context: Context) {
      *
      * 但"注册压根没成功"的情况必须自愈：启动时没权限、系统定位关着，用户
      * 去设置里打开后回到 app，旧代码没有任何路径会补注册，界面永远停在搜星。
-     * 所以只在 activeProvider == null（确实没有有效注册）时补一次，
+     * 所以只在没有任何有效注册（activeProviders 为空）时补一次，
      * 不会打扰正在工作的 GNSS。 */
     private val watchdog = object : Runnable {
         override fun run() {
             if (!running) return
             _status.value = _status.value.copy(nowWallMs = System.currentTimeMillis())
             refreshAvailability()
-            if (activeProvider == null && hasPermission() && pickProvider() != null) {
+            if (activeProviders.isEmpty() && hasPermission() && pickProviders().isNotEmpty()) {
                 log("watchdog 补注册（之前没有有效注册）")
                 register()
             }
@@ -206,7 +207,7 @@ class AndroidLocationSource(private val context: Context) {
         if (running) {
             // 已经在跑但可能从没注册成功（启动时没权限 / 定位关着）：
             // 补一次注册，而不是直接忽略。已经开始收点的则什么都不做。
-            if (activeProvider == null && hasPermission() && pickProvider() != null) {
+            if (activeProviders.isEmpty() && hasPermission() && pickProviders().isNotEmpty()) {
                 log("start 时发现没有有效注册，补注册")
                 register()
             } else {
@@ -218,8 +219,8 @@ class AndroidLocationSource(private val context: Context) {
         refreshAvailability()
         log(
             "start permission=${hasPermission()} providers=" +
-                "gps=${isProviderEnabled(GPS)} network=${isProviderEnabled(NETWORK)} " +
-                "passive=${isProviderEnabled(PASSIVE)}",
+                "gps=${isProviderEnabled(GPS)} fused=${isProviderEnabled(FUSED)} " +
+                "network=${isProviderEnabled(NETWORK)} passive=${isProviderEnabled(PASSIVE)}",
         )
         register()
         handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS)
@@ -235,10 +236,11 @@ class AndroidLocationSource(private val context: Context) {
         handler.removeCallbacks(watchdog)
         runCatching { locationManager.removeUpdates(listener) }
         runCatching { locationManager.unregisterGnssStatusCallback(gnssCallback) }
-        activeProvider = null
+        activeProviders.clear()
         zeroSignalSinceMs = 0L
         _status.value = _status.value.copy(
             hasFix = false,
+            hasCoarseFix = false,
             satellites = 0,
             usedInFix = 0,
             lastFixWallMs = 0L,
@@ -260,17 +262,27 @@ class AndroidLocationSource(private val context: Context) {
 
     private fun isAnyProviderEnabled(): Boolean =
         runCatching {
-            isProviderEnabled(GPS) || isProviderEnabled(NETWORK) || isProviderEnabled(PASSIVE)
+            isProviderEnabled(GPS) || isProviderEnabled(FUSED) ||
+                isProviderEnabled(NETWORK) || isProviderEnabled(PASSIVE)
         }.getOrDefault(false)
 
     private fun isProviderEnabled(provider: String): Boolean =
         runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
 
-    private fun pickProvider(): String? = when {
-        isProviderEnabled(GPS) -> GPS
-        isProviderEnabled(NETWORK) -> NETWORK
-        isProviderEnabled(PASSIVE) -> PASSIVE
-        else -> null
+    /**
+     * 同时监听所有可用的定位来源，而不是"只挑一个"。
+     *
+     * 只监听 gps 是很致命的：像高德这类导航靠的是 fused（融合定位，含网络定位），
+     * 室内没有卫星信号时它照样能给出一个几十米精度的位置；
+     * 而我们只等 gps，就永远是"正在搜星"。
+     */
+    private fun pickProviders(): List<String> = buildList {
+        if (isProviderEnabled(GPS)) add(GPS)
+        if (isProviderEnabled(FUSED)) add(FUSED)
+        if (isProviderEnabled(NETWORK)) add(NETWORK)
+        // passive 不耗电，但它会收到别的应用/系统已经拿到的位置，
+        // 冷启动时能更快有个大概位置，也是真机自动化测试注入轨迹的通路
+        if (isProviderEnabled(PASSIVE)) add(PASSIVE)
     }
 
     @SuppressLint("MissingPermission")
@@ -280,30 +292,36 @@ class AndroidLocationSource(private val context: Context) {
             refreshAvailability()
             return
         }
-        val provider = pickProvider()
-        if (provider == null) {
-            activeProvider = null
+        val providers = pickProviders()
+        if (providers.isEmpty()) {
+            activeProviders.clear()
             refreshAvailability()
             return
         }
 
         // 换 provider 或重试时先清掉旧的监听，避免重复注册
         runCatching { locationManager.removeUpdates(listener) }
-        activeProvider = provider
+        activeProviders.clear()
 
-        runCatching {
-            locationManager.requestLocationUpdates(
-                provider,
-                1000L,
-                0f,
-                listener,
-                Looper.getMainLooper(),
-            )
-        }.onFailure {
-            activeProvider = null
+        for (provider in providers) {
+            runCatching {
+                locationManager.requestLocationUpdates(
+                    provider,
+                    1000L,
+                    0f,
+                    listener,
+                    Looper.getMainLooper(),
+                )
+            }.onSuccess {
+                activeProviders.add(provider)
+            }
+        }
+        if (activeProviders.isEmpty()) {
+            refreshAvailability()
+            return
         }
 
-        if (provider == GPS) {
+        if (activeProviders.contains(GPS)) {
             runCatching {
                 locationManager.unregisterGnssStatusCallback(gnssCallback)
             }
@@ -317,19 +335,44 @@ class AndroidLocationSource(private val context: Context) {
         // 比一直显示"正在搜星"更糟（用户会以为已经定位成功）。
         refreshAvailability()
         _status.value = _status.value.copy(nowWallMs = System.currentTimeMillis())
-        log("已注册 provider=$provider")
+        log("已注册 provider=${activeProviders.joinToString(",")}")
     }
 
+    @Suppress("DEPRECATION")
     private fun onLocation(location: Location) {
         val now = System.currentTimeMillis()
         val accuracy = if (location.hasAccuracy()) location.accuracy else 999f
-        _status.value = _status.value.copy(
-            bestAccuracyM = accuracy,
-            hasFix = true,
-            lastFixWallMs = now,
-            nowWallMs = now,
+        // 模拟定位（调试/第三方注入）绝对不能当成真实位置：
+        // 否则界面会显示一个虚假的"已定位"，轨迹也会被污染。
+        // 只有 debug 包放行，因为真机自动化测试就是靠系统 test provider 注入轨迹的；
+        // release 包一律丢弃。
+        if (!BuildConfig.DEBUG &&
+            runCatching { location.isFromMockProvider }.getOrDefault(false)
+        ) {
+            log("丢弃模拟定位 ${location.latitude},${location.longitude} 来源=${location.provider}")
+            return
+        }
+        // 融合/网络定位给的是"大致位置"，精度差、也不会持续更新。
+        // 拿它当 GPS 用会污染轨迹和速度，所以只用来让界面先有位置、能看地图。
+        val isGpsQuality = location.provider == GPS && accuracy <= COARSE_ACCURACY_M
+        if (isGpsQuality) {
+            _status.value = _status.value.copy(
+                bestAccuracyM = accuracy,
+                hasFix = true,
+                lastFixWallMs = now,
+                nowWallMs = now,
+            )
+        } else {
+            _status.value = _status.value.copy(
+                bestAccuracyM = accuracy,
+                hasCoarseFix = true,
+                nowWallMs = now,
+            )
+        }
+        log(
+            "收到定位 ${location.latitude},${location.longitude} " +
+                "acc=$accuracy 来源=${location.provider} 精确=$isGpsQuality",
         )
-        log("收到定位 ${location.latitude},${location.longitude} acc=$accuracy")
 
         val fix = LocationFix(
             lat = location.latitude,
@@ -340,6 +383,7 @@ class AndroidLocationSource(private val context: Context) {
             accuracyM = accuracy,
             hasSpeed = location.hasSpeed(),
             wallMs = now,
+            isCoarse = !isGpsQuality,
         )
         _fixes.tryEmit(fix)
     }
@@ -347,10 +391,13 @@ class AndroidLocationSource(private val context: Context) {
     private companion object {
         const val TAG = "LocSource"
         const val GPS = LocationManager.GPS_PROVIDER
+        const val FUSED = LocationManager.FUSED_PROVIDER
         const val NETWORK = LocationManager.NETWORK_PROVIDER
         const val PASSIVE = LocationManager.PASSIVE_PROVIDER
 
         const val WATCHDOG_INTERVAL_MS = 3_000L
         const val GNSS_LOG_INTERVAL_MS = 15_000L
+        /** 精度好于这个值才算"真定位"，否则只能算粗略位置 */
+        const val COARSE_ACCURACY_M = 60f
     }
 }

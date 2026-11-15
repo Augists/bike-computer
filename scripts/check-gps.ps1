@@ -20,8 +20,29 @@ $root = Split-Path -Parent $PSScriptRoot
 $adb = Join-Path $root ".tooling\android-sdk\platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { Write-Host "找不到 adb: $adb" -ForegroundColor Red; exit 2 }
 
+# Windows 可能把 adb 默认端口 5037 划进保留区间（Hyper-V/WSL 会这么做），
+# 表现是 WSAEACCES 10013、adb 起不来。这里自动换一个可用端口。
+$adbPort = $null
+$probe = (& $adb devices 2>&1 | Out-String)
+if ($probe -notmatch "cannot connect to daemon" -and $probe -notmatch "failed to start daemon") {
+    $adbPort = $null
+} else {
+    foreach ($candidate in 15037, 25037, 35037, 45037) {
+        & $adb -P $candidate start-server 2>&1 | Out-Null
+        Start-Sleep -Milliseconds 500
+        $out = (& $adb -P $candidate devices 2>&1 | Out-String)
+        if ($out -match "\sdevice$" -or $out -match "\sdevice\s") { $adbPort = $candidate; break }
+    }
+    if (-not $adbPort) {
+        Write-Host "adb 服务起不来（端口被系统占用），请先执行：" -ForegroundColor Red
+        Write-Host "  adb -P 15037 start-server" -ForegroundColor Yellow
+        exit 2
+    }
+}
+$script:AdbPort = $adbPort
+
 if (-not $Serial) {
-    $Serial = (& $adb devices |
+    $Serial = ((& $adb @(if ($adbPort) { @('-P', $adbPort) }) devices) |
         Select-String -Pattern "^(\S+)\s+device$" |
         ForEach-Object { $_.Matches[0].Groups[1].Value } |
         Select-Object -First 1)
@@ -29,7 +50,7 @@ if (-not $Serial) {
 if (-not $Serial) { Write-Host "没有在线的 adb 设备" -ForegroundColor Red; exit 2 }
 
 function Adb {
-    & $adb -s $Serial @args 2>&1
+    & $adb @(if ($script:AdbPort) { @('-P', $script:AdbPort) }) -s $Serial @args 2>&1
 }
 
 Write-Host "设备: $Serial" -ForegroundColor Cyan

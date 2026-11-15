@@ -143,3 +143,34 @@ GPS 正常 / 有信号但没定位 / 收不到任何卫星信号。
 补充：这台机器上 `network provider` 被系统禁用（`enabled=false allowed=false`），
 `fused provider` 虽启用以太依赖网络定位，Wi-Fi/基站兜底定位在这台机器上不可用，
 所以无法用"粗定位"代替 GPS。
+
+## 为什么"高德能导航，我们的 app 一直搜星"（2026-11-15 实测）
+
+用户反馈高德地图能正常导航，怀疑是 app 的问题。做了一次对照实测：
+
+1. 让高德在前台跑满 4 分 29 秒，再读 `dumpsys location` 的 LP 统计：
+
+   ```text
+   10203/com.autonavi.minimap: ... passive ... locations = 2
+   10203/com.autonavi.minimap: ... 0s/1s ... locations = 0     ← 它的 gps 监听
+   ```
+
+   **高德自己从 gps provider 拿到 0 个点**，只有 2 个被动（融合/网络）定位点。
+
+2. 同一时刻 `gps provider` 的 KPI：`Number of location reports: 0`、
+   `Total sv status messages processed, where sv is used in fix: 0`。
+
+3. 我们的 app 把 GNSS 原始数据打出来：可见 42 颗星，
+   **上报信噪比和基带信噪比都是 0.0 dB-Hz**，仰角/方位只是历书推算值。
+
+结论：这台机器现在确实收不到卫星信号（高德也收不到），
+高德"能导航"是因为它用的是 **fused/网络定位**，不是 GPS。
+
+真正的 app 侧缺陷也找到了：旧实现**只监听 gps provider**，
+没有用融合/网络定位，所以高德能显示位置、我们只会"正在搜星"。
+
+修复：
+- 同时监听 gps + fused + network + passive，谁能出点就用谁
+- 融合/网络给的是"粗略定位"：单独标成 `COARSE`（文案"粗略定位（等 GPS）"），
+  只用于地图定位点，**不进骑行轨迹**（几十米抖动会把速度和距离带偏）
+- 模拟定位（mock）在 release 包一律丢弃，debug 包放行（真机自动化测试靠它注入轨迹）

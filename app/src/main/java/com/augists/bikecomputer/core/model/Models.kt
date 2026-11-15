@@ -19,6 +19,13 @@ data class LocationFix(
     val accuracyM: Float,
     val hasSpeed: Boolean,
     val wallMs: Long,
+    /**
+     * 粗略定位（融合/网络定位，几十米精度）。
+     *
+     * 只能用来在地图上标个大概位置，不能进骑行轨迹：
+     * 它的抖动会让速度和距离全乱。
+     */
+    val isCoarse: Boolean = false,
 )
 
 /**
@@ -40,6 +47,14 @@ enum class GpsUiState {
 
     /** 已经拿到定位 */
     FIXED,
+
+    /**
+     * 只有"粗略位置"（融合/网络定位，几十米精度），GPS 还在等。
+     *
+     * 高德这类导航在室内靠的就是这个：能在地图上标出大致位置，
+     * 但用来算速度和轨迹不行，所以骑行记录仍然等 FIXED。
+     */
+    COARSE,
 
     /** 曾经有定位，但已经很长时间没有更新（进隧道、信号丢失） */
     STALE,
@@ -73,6 +88,8 @@ data class GpsStatus(
      * 界面必须敢这么告诉用户，而不是无限"正在搜星"。
      */
     val noSignalForMs: Long = 0L,
+    /** 是否拿到了"粗略位置"（融合/网络定位，精度差，不能用来记录轨迹） */
+    val hasCoarseFix: Boolean = false,
 ) {
     /** 0..4 格 */
     val bars: Int
@@ -90,6 +107,9 @@ data class GpsStatus(
             !providerEnabled -> GpsUiState.LOCATION_DISABLED
             hasFix && nowWallMs - lastFixWallMs > STALE_AFTER_MS -> GpsUiState.STALE
             hasFix -> GpsUiState.FIXED
+            // 没有 GPS 但有融合/网络定位：至少能在地图上标个大概位置，
+            // 文案要说清楚"粗略"，不能让人以为可以开始记录轨迹了。
+            hasCoarseFix -> GpsUiState.COARSE
             else -> GpsUiState.SEARCHING
         }
 
@@ -100,6 +120,7 @@ data class GpsStatus(
             GpsUiState.LOCATION_DISABLED -> "系统定位已关闭"
             GpsUiState.SEARCHING -> "正在搜星…"
             GpsUiState.FIXED -> "GPS 已就绪"
+            GpsUiState.COARSE -> "粗略定位（等 GPS）"
             GpsUiState.STALE -> "信号丢失"
         }
 

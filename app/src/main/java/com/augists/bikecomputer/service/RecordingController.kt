@@ -335,6 +335,13 @@ class RecordingController private constructor(private val app: Context) {
         fixJob?.cancel()
         fixJob = scope.launch {
             locationSource.fixes.collect { fix ->
+                // 融合/网络定位只用来在地图上标个大概位置，
+                // 不能进记录引擎：几十米误差的抖动会把距离和速度全带偏。
+                if (fix.isCoarse) {
+                    _state.update { it.copy(currentLat = fix.lat, currentLon = fix.lon) }
+                    publish()
+                    return@collect
+                }
                 val now = SystemClock.elapsedRealtime()
                 val events = recorder.onFix(fix, now)
                 handleEvents(events)

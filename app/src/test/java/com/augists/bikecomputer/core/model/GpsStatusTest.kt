@@ -128,4 +128,21 @@ class GpsStatusTest {
         assertEquals(28.5f, s.bestCn0DbHz, 0.01f)
         assertEquals(GpsUiState.SEARCHING, s.state)
     }
+
+    @Test
+    fun `只有融合定位时状态是 COARSE，不能当成 GPS 已就绪`() {
+        // 高德这类导航在室内靠的就是融合定位：能标出大致位置，
+        // 但用来算轨迹和速度不行，必须说清楚"还在等 GPS"。
+        val s = status().copy(hasCoarseFix = true, bestAccuracyM = 100f)
+        assertEquals(GpsUiState.COARSE, s.state)
+        assertEquals("粗略定位（等 GPS）", s.label)
+    }
+
+    @Test
+    fun `拿到真实 GPS 定位后优先显示 FIXED`() {
+        val now = 1_000_000L
+        val s = status(hasFix = true, lastFixWallMs = now, nowWallMs = now)
+            .copy(hasCoarseFix = true)
+        assertEquals(GpsUiState.FIXED, s.state)
+    }
 }

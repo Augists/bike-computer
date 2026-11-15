@@ -664,7 +664,8 @@ private fun GpsIndicator(
         val action: Pair<String, () -> Unit>? = when (gps.state) {
             GpsUiState.NO_PERMISSION -> "去开启权限" to onRequestPermission
             GpsUiState.LOCATION_DISABLED -> "去开启定位" to onOpenLocationSettings
-            GpsUiState.SEARCHING, GpsUiState.STALE -> "重新定位" to onRetryLocation
+            GpsUiState.SEARCHING, GpsUiState.STALE, GpsUiState.COARSE ->
+                "重新定位" to onRetryLocation
             GpsUiState.FIXED -> null
         }
         if (action != null) {
@@ -735,6 +736,17 @@ private fun GpsIndicator(
                     text = "定位超过 20 秒没有更新（隧道/遮挡），点上方重新定位",
                     style = LabelStyle.copy(fontSize = 11.sp),
                     color = Amber.copy(alpha = 0.8f),
+                )
+            }
+
+            GpsUiState.COARSE -> {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "已用基站/Wi-Fi 给出大致位置（精度约 ${"%.0f".format(gps.bestAccuracyM)} 米），" +
+                        "GPS 还在搜星；等显示\"GPS 已就绪\"再开始记录轨迹",
+                    style = LabelStyle.copy(fontSize = 11.sp),
+                    color = Amber.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
                 )
             }
 
