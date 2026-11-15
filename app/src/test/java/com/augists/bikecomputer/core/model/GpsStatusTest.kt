@@ -106,4 +106,26 @@ class GpsStatusTest {
         val jittered = fixed.copy(usedInFix = 0, satellites = 5)
         assertEquals(GpsUiState.FIXED, jittered.state)
     }
+
+    @Test
+    fun `长时间收不到信号仍然是搜星中，由界面补充排障提示`() {
+        // 状态机只负责"没定位"，"已经 70 秒 0 信号"这种细节由 UI 根据
+        // noSignalForMs 决定要不要升级成排障文案，不要混进状态机。
+        val s = status().copy(
+            satellites = 41,
+            usedInFix = 0,
+            bestCn0DbHz = 0f,
+            noSignalForMs = 70_000L,
+        )
+        assertEquals(GpsUiState.SEARCHING, s.state)
+        assertEquals(70_000L, s.noSignalForMs)
+        assertEquals(0f, s.bestCn0DbHz, 0f)
+    }
+
+    @Test
+    fun `有信号时记录最强信噪比`() {
+        val s = status().copy(satellites = 12, bestCn0DbHz = 28.5f)
+        assertEquals(28.5f, s.bestCn0DbHz, 0.01f)
+        assertEquals(GpsUiState.SEARCHING, s.state)
+    }
 }

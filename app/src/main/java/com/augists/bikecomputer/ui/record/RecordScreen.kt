@@ -621,6 +621,11 @@ private fun LockOverlay(onUnlock: () -> Unit) {
 }
 
 /**
+ * 连续这么久收不到任何卫星信号，就不再显示"正在搜星"，改为明确的排障提示。
+ */
+private const val NO_SIGNAL_HINT_MS = 60_000L
+
+/**
  * 定位状态指示：信号格 + 一句能看懂的话。
  *
  * 关键是每种状态都要给出"下一步该做什么"——
@@ -687,16 +692,41 @@ private fun GpsIndicator(
 
             GpsUiState.SEARCHING -> {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (gps.satellites > 0) {
-                        // 能看到卫星但还没算出位置：室内/遮挡时的典型表现
-                        "已看到 ${gps.satellites} 颗卫星，等待定位（去室外更快）"
-                    } else {
-                        "正在搜星，去室外空旷处更快"
-                    },
-                    style = LabelStyle.copy(fontSize = 11.sp),
-                    color = TextSecondary.copy(alpha = 0.7f),
-                )
+                // 连续一分钟一颗星都收不到，就不能再说"正在搜星"了——
+                // 这时候要么位置不对，要么这台机器根本收不到信号。
+                if (gps.noSignalForMs >= NO_SIGNAL_HINT_MS) {
+                    Text(
+                        text = "已经 ${gps.noSignalForMs / 1000} 秒没有收到任何卫星信号（信号强度 " +
+                            "${"%.0f".format(gps.bestCn0DbHz)} dB-Hz）",
+                        style = LabelStyle.copy(fontSize = 11.sp),
+                        color = Danger.copy(alpha = 0.9f),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "① 到室外空旷处再试（室内/车内基本收不到）\n" +
+                            "② 取下金属保护壳或支架\n" +
+                            "③ 室外仍这样，说明这台手机的 GPS 天线可能有问题",
+                        style = LabelStyle.copy(fontSize = 11.sp),
+                        color = TextSecondary.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center,
+                    )
+                } else {
+                    Text(
+                        text = when {
+                            // 能看到卫星但信号极弱：说明基本收不到，多半是室内/严重遮挡
+                            gps.satellites > 0 && gps.bestCn0DbHz > 0f && gps.bestCn0DbHz < 20f ->
+                                "已看到 ${gps.satellites} 颗卫星但信号很弱（最强 ${"%.0f".format(gps.bestCn0DbHz)}），去室外空旷处"
+                            gps.satellites > 0 ->
+                                "已看到 ${gps.satellites} 颗卫星，等待定位（去室外更快）"
+                            else ->
+                                "正在搜星，去室外空旷处更快"
+                        },
+                        style = LabelStyle.copy(fontSize = 11.sp),
+                        color = TextSecondary.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
 
             GpsUiState.STALE -> {

@@ -59,6 +59,20 @@ data class GpsStatus(
     val lastFixWallMs: Long = 0L,
     /** 判定 STALE 用的当前时间 */
     val nowWallMs: Long = 0L,
+    /**
+     * 可见卫星里最强的信号强度（dB-Hz），0 表示没有可用信号。
+     *
+     * 这是判断"搜不到星"到底是环境问题还是硬件问题的关键：
+     * 室外空地上正常能到 30 以上；室内靠窗 20～30；全 0 说明根本没收到信号。
+     */
+    val bestCn0DbHz: Float = 0f,
+    /**
+     * 连续多久一颗卫星信号都没收到（毫秒）。
+     *
+     * 有信号但还没算出位置，是"再等等"；长时间 0 信号，就是"这里收不到"，
+     * 界面必须敢这么告诉用户，而不是无限"正在搜星"。
+     */
+    val noSignalForMs: Long = 0L,
 ) {
     /** 0..4 格 */
     val bars: Int

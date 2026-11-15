@@ -8,6 +8,7 @@ import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -58,6 +59,8 @@ class AndroidLocationSource(private val context: Context) {
     private var running = false
     private var activeProvider: String? = null
     private var lastGnssLogMs = 0L
+    /** 连续 0 信号的起点，用于判断"这里根本收不到信号" */
+    private var zeroSignalSinceMs = 0L
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -85,20 +88,65 @@ class AndroidLocationSource(private val context: Context) {
     private val gnssCallback = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(gnss: GnssStatus) {
             var used = 0
+            var bestCn0 = 0f
+            var bestBasebandCn0 = 0f
+            var strongCount = 0
+            val byConstellation = mutableMapOf<String, Int>()
             for (i in 0 until gnss.satelliteCount) {
                 if (gnss.usedInFix(i)) used++
+                val cn0 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { gnss.getCn0DbHz(i) }.getOrDefault(0f)
+                } else {
+                    0f
+                }
+                // 基带信噪比是接收机内部原始测量值，比上报的 C/N0 更难"造假"，
+                // 两个都为 0 才能基本断定接收机没收到信号
+                val basebandCn0 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { gnss.getBasebandCn0DbHz(i) }.getOrDefault(0f)
+                } else {
+                    0f
+                }
+                if (cn0 > bestCn0) bestCn0 = cn0
+                if (basebandCn0 > bestBasebandCn0) bestBasebandCn0 = basebandCn0
+                if (cn0 >= 25f) strongCount++
+                byConstellation.merge(constellationName(gnss.getConstellationType(i)), 1, Int::plus)
             }
             // 只更新卫星统计。hasFix 必须由真实的 onLocation 决定，
             // 否则卫星数抖动会把已经定位的状态打回去。
+            val signal = maxOf(bestCn0, bestBasebandCn0)
+            val hasFix = _status.value.hasFix
+            if (signal <= 0f && !hasFix) {
+                if (zeroSignalSinceMs == 0L) zeroSignalSinceMs = System.currentTimeMillis()
+            } else {
+                zeroSignalSinceMs = 0L
+            }
             _status.value = _status.value.copy(
                 satellites = gnss.satelliteCount,
                 usedInFix = used,
+                bestCn0DbHz = signal,
+                noSignalForMs = if (zeroSignalSinceMs == 0L) 0L else {
+                    System.currentTimeMillis() - zeroSignalSinceMs
+                },
             )
-            // 每 15 秒打一次，方便判断"没有定位"是环境问题还是卫星根本看不见
+            // 每 15 秒打一次完整诊断：可见数、参与定位数、信号强度、星座分布、前几颗卫星明细。
+            // 有了信噪比才能区分"在室内等信号"和"根本没收到信号（天线/硬件问题）"。
             val now = System.currentTimeMillis()
             if (now - lastGnssLogMs > GNSS_LOG_INTERVAL_MS) {
                 lastGnssLogMs = now
-                log("卫星 可见=${gnss.satelliteCount} 参与定位=$used")
+                val detail = (0 until minOf(4, gnss.satelliteCount)).joinToString(" ") { i ->
+                    val cn0 = runCatching { gnss.getCn0DbHz(i) }.getOrDefault(0f)
+                    val baseband = runCatching { gnss.getBasebandCn0DbHz(i) }.getOrDefault(0f)
+                    "[${constellationName(gnss.getConstellationType(i))}${gnss.getSvid(i)} " +
+                        "c/n0=${"%.1f".format(cn0)} baseband=${"%.1f".format(baseband)} " +
+                        "仰角=${"%.0f".format(gnss.getElevationDegrees(i))} " +
+                        "方位=${"%.0f".format(gnss.getAzimuthDegrees(i))}]"
+                }
+                log(
+                    "卫星 可见=${gnss.satelliteCount} 参与定位=$used " +
+                        "最强信号=${"%.1f".format(bestCn0)}dB-Hz " +
+                        "最强基带=${"%.1f".format(bestBasebandCn0)}dB-Hz " +
+                        "强信号数=$strongCount 星座=$byConstellation 明细=$detail",
+                )
             }
         }
 
@@ -113,6 +161,17 @@ class AndroidLocationSource(private val context: Context) {
         override fun onStopped() {
             log("GNSS 已停止")
         }
+    }
+
+    private fun constellationName(type: Int): String = when (type) {
+        GnssStatus.CONSTELLATION_GPS -> "GPS"
+        GnssStatus.CONSTELLATION_SBAS -> "SBAS"
+        GnssStatus.CONSTELLATION_GLONASS -> "GLO"
+        GnssStatus.CONSTELLATION_QZSS -> "QZSS"
+        GnssStatus.CONSTELLATION_BEIDOU -> "BDS"
+        GnssStatus.CONSTELLATION_GALILEO -> "GAL"
+        GnssStatus.CONSTELLATION_IRNSS -> "IRNSS"
+        else -> "其他($type)"
     }
 
     /** 定时刷新 nowWallMs，让 UI 能发现"信号丢失"。
@@ -177,11 +236,14 @@ class AndroidLocationSource(private val context: Context) {
         runCatching { locationManager.removeUpdates(listener) }
         runCatching { locationManager.unregisterGnssStatusCallback(gnssCallback) }
         activeProvider = null
+        zeroSignalSinceMs = 0L
         _status.value = _status.value.copy(
             hasFix = false,
             satellites = 0,
             usedInFix = 0,
             lastFixWallMs = 0L,
+            bestCn0DbHz = 0f,
+            noSignalForMs = 0L,
         )
     }
 
