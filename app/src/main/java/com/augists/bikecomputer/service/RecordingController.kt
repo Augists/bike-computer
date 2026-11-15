@@ -125,8 +125,8 @@ class RecordingController private constructor(private val app: Context) {
     private var destinationName: String = ""
     private var rerouting = false
 
-    /** 有多少个界面正在用"定位预览" */
-    private var previewUsers = 0
+    /** 有多少个界面正在用"定位预览"（用 owner 令牌，见 beginLocationPreview） */
+    private val previewOwners = mutableSetOf<Any>()
 
     private val _state = MutableStateFlow(UiRideState())
     val state: StateFlow<UiRideState> = _state.asStateFlow()
@@ -300,19 +300,25 @@ class RecordingController private constructor(private val app: Context) {
 
     /**
      * 未开始骑行时也监听定位，让用户在上车前就能看到 GPS 信号是否就绪。
-     * 用引用计数是因为导航页和首页可能同时存在（切换时旧页面的 onDispose
-     * 可能晚于新页面的启动），计数能避免一个页面把另一个关掉。
+     *
+     * 用 owner 令牌而不是计数器：页面在"记录中"调用 release 时会被 isRecording
+     * 拦掉，计数会永久泄漏；而且同一页面重复 start 会重复计数，
+     * 反过来导致 stop 关不掉。令牌集合天然幂等。
      */
-    fun startGpsPreview() {
-        if (isRecording) return
-        previewUsers += 1
-        locationSource.start()
+    fun beginLocationPreview(owner: Any) {
+        previewOwners += owner
+        if (!isRecording) locationSource.start()
     }
 
-    fun stopGpsPreview() {
-        if (isRecording) return
-        previewUsers = (previewUsers - 1).coerceAtLeast(0)
-        if (previewUsers == 0) locationSource.stop()
+    fun endLocationPreview(owner: Any) {
+        previewOwners -= owner
+        if (!isRecording && previewOwners.isEmpty()) locationSource.stop()
+    }
+
+    /** 用户手动点了"重试定位"之类，重新注册一次。 */
+    fun restartLocation() {
+        locationSource.stop()
+        locationSource.start()
     }
 
     /**

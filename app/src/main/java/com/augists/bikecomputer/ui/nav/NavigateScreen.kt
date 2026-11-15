@@ -86,10 +86,11 @@ fun NavigateScreen(
             PackageManager.PERMISSION_GRANTED
     }
 
-    // 导航页也需要当前位置，这里同样开启定位预览
-    DisposableEffect(hasLocationPermission) {
-        if (hasLocationPermission) controller.startGpsPreview()
-        onDispose { controller.stopGpsPreview() }
+    // 导航页也需要当前位置；用 owner 令牌避免和首页互相把定位关掉
+    val previewToken = remember { Any() }
+    DisposableEffect(Unit) {
+        controller.beginLocationPreview(previewToken)
+        onDispose { controller.endLocationPreview(previewToken) }
     }
 
     fun showMessage(text: String, isError: Boolean) {

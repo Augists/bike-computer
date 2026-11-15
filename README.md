@@ -46,7 +46,7 @@
 
 ## 当前进度
 
-**v0.1.0 · M0 + M1 已完成**（构建通过、27 个单元测试通过）
+**v0.1.0 · M0 + M1 已完成**（构建通过、132 个单元测试通过）
 
 已实现：
 
@@ -175,6 +175,20 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 首次启动需要授予定位权限；Android 13+ 还会请求通知权限（用于骑行中的常驻通知）。
+
+## 定位（GPS）自检
+
+"一直显示定位中"这类问题已有一套自动化验证，不需要人先去室外实测：
+
+```bash
+# 单元测试（含定位状态机、注册/补注册、权限/定位开关等 22 个定位用例）
+./gradlew :app:testDebugUnitTest
+
+# 真机端到端自检（需要手机连 adb、已安装 debug 包；跑完会自动清掉 mock 定位）
+powershell -ExecutionPolicy Bypass -File scripts/verify-gps-e2e.ps1
+```
+
+排查记录、根因和验证结果见 [docs/03-gps-verification.md](docs/03-gps-verification.md)。
 
 ## 目录
 

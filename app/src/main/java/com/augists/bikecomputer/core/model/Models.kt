@@ -21,12 +21,44 @@ data class LocationFix(
     val wallMs: Long,
 )
 
+/**
+ * 定位的整体可用状态。
+ *
+ * 之前 UI 只有"定位中"和"GPS 已就绪"两种显示，
+ * 没权限、系统定位关掉、信号丢失全都被显示成"定位中"，
+ * 用户完全不知道该怎么办。这个枚举就是为了让每种情况都能说清楚。
+ */
+enum class GpsUiState {
+    /** 没有定位权限（或只给了"大致位置"） */
+    NO_PERMISSION,
+
+    /** 系统定位开关关闭 / 定位服务不可用 */
+    LOCATION_DISABLED,
+
+    /** 有权限、服务可用，但还没拿到定位点 */
+    SEARCHING,
+
+    /** 已经拿到定位 */
+    FIXED,
+
+    /** 曾经有定位，但已经很长时间没有更新（进隧道、信号丢失） */
+    STALE,
+}
+
 /** GNSS 信号状态，用于表盘上的 "信号格"。 */
 data class GpsStatus(
     val satellites: Int = 0,
     val usedInFix: Int = 0,
     val bestAccuracyM: Float = -1f,
     val hasFix: Boolean = false,
+    /** 是否已授予精确定位权限 */
+    val permissionGranted: Boolean = false,
+    /** 系统定位服务是否可用 */
+    val providerEnabled: Boolean = false,
+    /** 最近一次拿到定位的墙钟时间，0 表示从未拿到 */
+    val lastFixWallMs: Long = 0L,
+    /** 判定 STALE 用的当前时间 */
+    val nowWallMs: Long = 0L,
 ) {
     /** 0..4 格 */
     val bars: Int
@@ -37,6 +69,30 @@ data class GpsStatus(
             usedInFix >= 4 -> 2
             else -> 1
         }
+
+    val state: GpsUiState
+        get() = when {
+            !permissionGranted -> GpsUiState.NO_PERMISSION
+            !providerEnabled -> GpsUiState.LOCATION_DISABLED
+            hasFix && nowWallMs - lastFixWallMs > STALE_AFTER_MS -> GpsUiState.STALE
+            hasFix -> GpsUiState.FIXED
+            else -> GpsUiState.SEARCHING
+        }
+
+    /** 给用户看的一句话。 */
+    val label: String
+        get() = when (state) {
+            GpsUiState.NO_PERMISSION -> "需要定位权限"
+            GpsUiState.LOCATION_DISABLED -> "系统定位已关闭"
+            GpsUiState.SEARCHING -> "正在搜星…"
+            GpsUiState.FIXED -> "GPS 已就绪"
+            GpsUiState.STALE -> "信号丢失"
+        }
+
+    companion object {
+        /** 超过这么久没更新就算信号丢失 */
+        const val STALE_AFTER_MS = 20_000L
+    }
 }
 
 /** 写入数据库的轨迹点。 */

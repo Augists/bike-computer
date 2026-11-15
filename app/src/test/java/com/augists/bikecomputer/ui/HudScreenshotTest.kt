@@ -102,6 +102,114 @@ class HudScreenshotTest {
         }
     }
 
+    /** 用户报"一直定位中"时，界面必须明确告诉他是哪一种情况。 */
+    @Test
+    fun idleNoPermission() {
+        render("07-gps-no-permission.png") {
+            IdleContent(
+                gps = GpsStatus(permissionGranted = false, providerEnabled = true),
+                onStart = {},
+                onHistory = {},
+                onSettings = {},
+                onRoutes = {},
+                onNavigate = {},
+            )
+        }
+    }
+
+    @Test
+    fun idleLocationDisabled() {
+        render("08-gps-disabled.png") {
+            IdleContent(
+                gps = GpsStatus(permissionGranted = true, providerEnabled = false),
+                onStart = {},
+                onHistory = {},
+                onSettings = {},
+                onRoutes = {},
+                onNavigate = {},
+            )
+        }
+    }
+
+    @Test
+    fun idleSearching() {
+        render("09-gps-searching.png") {
+            IdleContent(
+                gps = GpsStatus(
+                    satellites = 45,
+                    usedInFix = 0,
+                    permissionGranted = true,
+                    providerEnabled = true,
+                ),
+                onStart = {},
+                onHistory = {},
+                onSettings = {},
+                onRoutes = {},
+                onNavigate = {},
+            )
+        }
+    }
+
+    @Test
+    fun idleStale() {
+        val now = System.currentTimeMillis()
+        render("10-gps-stale.png") {
+            IdleContent(
+                gps = GpsStatus(
+                    satellites = 8,
+                    usedInFix = 3,
+                    hasFix = true,
+                    permissionGranted = true,
+                    providerEnabled = true,
+                    lastFixWallMs = now - 60_000L,
+                    nowWallMs = now,
+                ),
+                onStart = {},
+                onHistory = {},
+                onSettings = {},
+                onRoutes = {},
+                onNavigate = {},
+            )
+        }
+    }
+
+    /** 只给了"大致位置"：文案必须说清楚要改成"精确位置"。 */
+    @Test
+    fun idleCoarseOnly() {
+        render("11-gps-coarse-only.png") {
+            IdleContent(
+                gps = GpsStatus(permissionGranted = false, providerEnabled = true),
+                onStart = {},
+                onHistory = {},
+                onSettings = {},
+                onRoutes = {},
+                onNavigate = {},
+                coarseOnly = true,
+            )
+        }
+    }
+
+    /** 骑行途中定位出问题：状态栏要能看出来，并且可以点一下重试/去开定位。 */
+    @Test
+    fun ridingLocationDisabled() {
+        render("12-riding-gps-disabled.png") {
+            RidingContent(
+                state = UiRideState(
+                    phase = RidePhase.RECORDING,
+                    snapshot = runningSnapshot,
+                    gps = GpsStatus(permissionGranted = true, providerEnabled = false),
+                ),
+                imperial = false,
+                locked = false,
+                onUnlock = {},
+                onPause = {},
+                onResume = {},
+                onLap = {},
+                onStop = {},
+            )
+        }
+    }
+
     @Test
     fun recording() {
         render("02-recording.png") {

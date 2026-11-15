@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.R
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.model.GpsStatus
+import com.augists.bikecomputer.core.model.GpsUiState
 import com.augists.bikecomputer.core.model.RidePhase
 import com.augists.bikecomputer.core.model.RideSnapshot
 import com.augists.bikecomputer.core.prefs.AppSettings
@@ -62,6 +63,7 @@ import com.augists.bikecomputer.service.UiRideState
 import com.augists.bikecomputer.ui.theme.Accent
 import com.augists.bikecomputer.ui.theme.Amber
 import com.augists.bikecomputer.ui.theme.Bg
+import com.augists.bikecomputer.ui.theme.Danger
 import com.augists.bikecomputer.ui.theme.HudNumber
 import com.augists.bikecomputer.ui.theme.LabelStyle
 import com.augists.bikecomputer.ui.theme.SurfaceElevated
@@ -90,11 +92,19 @@ fun RecordScreen(
 
     var locked by rememberSaveable { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
-    var hasLocationPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
+    // 用户拒绝过一次权限后，再点"去开启权限"就直接跳系统设置（运行时弹窗不会再出现）
+    var permissionAsked by rememberSaveable { mutableStateOf(false) }
+
+    val openAppSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", context.packageName, null),
+                ),
+            )
+        }
+        Unit
     }
 
     val startRide: () -> Unit = {
@@ -105,15 +115,9 @@ fun RecordScreen(
         Unit
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        hasLocationPermission = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        if (hasLocationPermission) startRide()
-    }
-
-    val ensurePermissionAndStart: () -> Unit = {
-        val needed = buildList {
+    // 需要申请的权限：定位是硬性要求；通知权限缺失不应该挡住开始骑行。
+    val missingPermissions: () -> Array<String> = {
+        buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -121,9 +125,51 @@ fun RecordScreen(
             }
         }.filter {
             ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (needed.isEmpty()) startRide() else permissionLauncher.launch(needed.toTypedArray())
+        }.toTypedArray()
     }
+
+    fun hasFineLocation(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        // 不要读 result map：如果用户之前已授予定位、只缺通知权限，
+        // 回调里根本没有定位权限这一项，会把"已授权"误判成拒绝，
+        // 表现就是点"开始骑行"没有任何反应。这里回查真实权限。
+        if (hasFineLocation()) {
+            // 之前是在"没权限"状态下注册的监听，必须重新注册一次才会有数据
+            controller.restartLocation()
+            startRide()
+        } else {
+            permissionAsked = true
+        }
+    }
+
+    // 点"开始骑行"：权限齐了立刻开始，否则先申请；回调里再开始，避免用户多点一次。
+    val ensurePermissionAndStart: () -> Unit = {
+        val missing = missingPermissions()
+        if (missing.isEmpty()) startRide() else permissionLauncher.launch(missing)
+    }
+
+    // 点"去开启权限"：先弹运行时权限；已经拒绝过就跳应用详情页
+    val requestLocationPermission: () -> Unit = {
+        val missing = missingPermissions()
+        if (missing.isEmpty() || permissionAsked) openAppSettings() else permissionLauncher.launch(missing)
+    }
+
+    val openLocationSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        }
+        Unit
+    }
+
+    // Android 12+ 用户可以只给"大致位置"：FINE 没有就定位不可用，文案要说清楚
+    val coarseOnly = !hasFineLocation() &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
 
     val riding = state.phase != RidePhase.IDLE
 
@@ -134,13 +180,14 @@ fun RecordScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    // 未开始时也监听 GPS，让用户出发前就知道信号好不好
-    DisposableEffect(hasLocationPermission, state.phase) {
-        val previewing = hasLocationPermission && state.phase == RidePhase.IDLE
-        if (previewing) controller.startGpsPreview()
-        onDispose { if (previewing) controller.stopGpsPreview() }
+    // 未开始时也监听 GPS，让用户出发前就知道信号好不好。
+    // 用 owner 令牌，生命周期严格跟着这个页面：反复启停会让 GNSS 引擎不停冷启动，
+    // 永远等不到星（这是"一直定位中"的根因之一）。
+    val previewToken = remember { Any() }
+    DisposableEffect(Unit) {
+        controller.beginLocationPreview(previewToken)
+        onDispose { controller.endLocationPreview(previewToken) }
     }
-
     // 只在"第一次开始"时自动上锁；暂停后继续不重新上锁
     var lastPhase by remember { mutableStateOf(RidePhase.IDLE) }
     LaunchedEffect(state.phase) {
@@ -175,6 +222,10 @@ fun RecordScreen(
                 onOpenActiveRoute = activeRoute?.let {
                     { onOpenRoutePreview(it.id) }
                 },
+                onRequestPermission = requestLocationPermission,
+                onOpenLocationSettings = openLocationSettings,
+                onRetryLocation = { controller.restartLocation() },
+                coarseOnly = coarseOnly,
             )
         } else {
             RidingContent(
@@ -186,6 +237,13 @@ fun RecordScreen(
                 onResume = { controller.resume() },
                 onLap = { controller.lap() },
                 onStop = { showStopConfirm = true },
+                onGpsAction = {
+                    if (state.gps.state == GpsUiState.LOCATION_DISABLED) {
+                        openLocationSettings()
+                    } else {
+                        controller.restartLocation()
+                    }
+                },
             )
         }
     }
@@ -223,6 +281,10 @@ internal fun IdleContent(
     activeRouteName: String? = null,
     activeRouteDistanceM: Double = 0.0,
     onOpenActiveRoute: (() -> Unit)? = null,
+    onRequestPermission: () -> Unit = {},
+    onOpenLocationSettings: () -> Unit = {},
+    onRetryLocation: () -> Unit = {},
+    coarseOnly: Boolean = false,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(
@@ -268,15 +330,13 @@ internal fun IdleContent(
                 letterSpacing = 10.sp,
             )
             Spacer(Modifier.height(28.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GpsBars(gps)
-                Spacer(Modifier.size(8.dp))
-                Text(
-                    text = if (gps.hasFix) stringResource(R.string.gps_ready)
-                    else stringResource(R.string.gps_searching),
-                    style = LabelStyle,
-                )
-            }
+            GpsIndicator(
+                gps = gps,
+                onRequestPermission = onRequestPermission,
+                onOpenLocationSettings = onOpenLocationSettings,
+                onRetryLocation = onRetryLocation,
+                coarseOnly = coarseOnly,
+            )
             Spacer(Modifier.height(48.dp))
             Box(
                 modifier = Modifier
@@ -331,10 +391,11 @@ internal fun RidingContent(
     onResume: () -> Unit,
     onLap: () -> Unit,
     onStop: () -> Unit,
+    onGpsAction: () -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            StatusRow(state = state)
+            StatusRow(state = state, onGpsAction = onGpsAction)
             state.routeProgress?.let { progress ->
                 if (progress.nextManeuver != null) {
                     TurnStrip(progress = progress)
@@ -388,7 +449,7 @@ internal fun RidingContent(
 }
 
 @Composable
-private fun StatusRow(state: UiRideState) {
+private fun StatusRow(state: UiRideState, onGpsAction: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -406,6 +467,19 @@ private fun StatusRow(state: UiRideState) {
             style = LabelStyle,
             color = if (state.phase == RidePhase.PAUSED) Amber else TextSecondary,
         )
+        // 骑行途中也要能看到定位出了问题：没信号/定位被关掉时给一句可点的提示，
+        // 否则用户只看到 0 格信号和"记录中"，不知道这趟其实没在定位。
+        if (state.gps.state != GpsUiState.FIXED && state.gps.state != GpsUiState.NO_PERMISSION) {
+            Spacer(Modifier.size(10.dp))
+            Text(
+                text = state.gps.label,
+                style = LabelStyle,
+                color = if (state.gps.state == GpsUiState.LOCATION_DISABLED) Danger else Amber,
+                modifier = Modifier
+                    .clickable(onClick = onGpsAction)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
         if (state.snapshot.lapCount > 1) {
             Spacer(Modifier.size(10.dp))
             Text(
@@ -542,6 +616,99 @@ private fun LockOverlay(onUnlock: () -> Unit) {
                 style = LabelStyle,
                 color = TextSecondary,
             )
+        }
+    }
+}
+
+/**
+ * 定位状态指示：信号格 + 一句能看懂的话。
+ *
+ * 关键是每种状态都要给出"下一步该做什么"——
+ * 没权限去开权限，定位没开去开定位，搜星中提示去室外。
+ */
+@Composable
+private fun GpsIndicator(
+    gps: GpsStatus,
+    onRequestPermission: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onRetryLocation: () -> Unit,
+    coarseOnly: Boolean = false,
+) {
+    val color = when (gps.state) {
+        GpsUiState.FIXED -> Accent
+        GpsUiState.NO_PERMISSION, GpsUiState.LOCATION_DISABLED -> Danger
+        GpsUiState.STALE -> Amber
+        else -> TextSecondary
+    }
+
+    // 只给了"大致位置"时，需要说清楚要的是"精确位置"，否则用户不知道去哪改
+    val title = if (gps.state == GpsUiState.NO_PERMISSION && coarseOnly) {
+        "需要精确位置"
+    } else {
+        gps.label
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GpsBars(gps)
+            Spacer(Modifier.size(8.dp))
+            Text(text = title, style = LabelStyle, color = color)
+        }
+
+        // 每种状态都要给出可点的下一步，不能只显示一句话让用户干等
+        val action: Pair<String, () -> Unit>? = when (gps.state) {
+            GpsUiState.NO_PERMISSION -> "去开启权限" to onRequestPermission
+            GpsUiState.LOCATION_DISABLED -> "去开启定位" to onOpenLocationSettings
+            GpsUiState.SEARCHING, GpsUiState.STALE -> "重新定位" to onRetryLocation
+            GpsUiState.FIXED -> null
+        }
+        if (action != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = action.first,
+                color = Accent,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clickable(onClick = action.second)
+                    .padding(8.dp),
+            )
+        }
+
+        when (gps.state) {
+            GpsUiState.NO_PERMISSION -> if (coarseOnly) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "现在只允许了\"大致位置\"，到系统设置 → 权限 → 位置 里改成\"精确位置\"",
+                    style = LabelStyle.copy(fontSize = 11.sp),
+                    color = Danger.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            GpsUiState.SEARCHING -> {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (gps.satellites > 0) {
+                        // 能看到卫星但还没算出位置：室内/遮挡时的典型表现
+                        "已看到 ${gps.satellites} 颗卫星，等待定位（去室外更快）"
+                    } else {
+                        "正在搜星，去室外空旷处更快"
+                    },
+                    style = LabelStyle.copy(fontSize = 11.sp),
+                    color = TextSecondary.copy(alpha = 0.7f),
+                )
+            }
+
+            GpsUiState.STALE -> {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "定位超过 20 秒没有更新（隧道/遮挡），点上方重新定位",
+                    style = LabelStyle.copy(fontSize = 11.sp),
+                    color = Amber.copy(alpha = 0.8f),
+                )
+            }
+
+            else -> Unit
         }
     }
 }
