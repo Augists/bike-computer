@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -164,5 +166,54 @@ fun DangerButton(
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+/**
+ * 骑行中的醒目提示条。
+ *
+ * 定位出问题时必须让人一眼看到——否则用户骑完一圈才发现轨迹是空的，
+ * 这时候已经没法补救了。
+ */
+@Composable
+fun WarningBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Danger,
+    onClick: (() -> Unit)? = null,
+    actionLabel: String? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = 0.14f))
+            .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = text,
+            color = color,
+            fontSize = 12.sp,
+            maxLines = 2,
+            modifier = Modifier.padding(start = 8.dp).weight(1f),
+        )
+        if (actionLabel != null && onClick != null) {
+            Text(
+                text = actionLabel,
+                color = color,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
     }
 }

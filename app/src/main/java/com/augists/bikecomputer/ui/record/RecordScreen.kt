@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.R
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.model.GpsStatus
+import com.augists.bikecomputer.core.model.GpsHints
 import com.augists.bikecomputer.core.model.GpsUiState
 import com.augists.bikecomputer.core.model.RidePhase
 import com.augists.bikecomputer.core.model.RideSnapshot
@@ -396,6 +397,19 @@ internal fun RidingContent(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             StatusRow(state = state, onGpsAction = onGpsAction)
+            // 定位出问题时必须醒目地写在最上面，别让用户骑完才发现没记到轨迹
+            GpsHints.ridingWarning(state.gps)?.let { warning ->
+                Spacer(Modifier.height(6.dp))
+                WarningBanner(
+                    text = warning,
+                    onClick = onGpsAction,
+                    actionLabel = if (state.gps.state == GpsUiState.LOCATION_DISABLED) {
+                        "去开启"
+                    } else {
+                        "重试"
+                    },
+                )
+            }
             state.routeProgress?.let { progress ->
                 if (progress.nextManeuver != null) {
                     TurnStrip(progress = progress)

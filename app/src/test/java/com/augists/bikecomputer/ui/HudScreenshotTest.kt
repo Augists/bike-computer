@@ -210,6 +210,32 @@ class HudScreenshotTest {
         }
     }
 
+    /** 骑行中只有粗略定位：顶部必须出现"轨迹不会记录"的醒目警告。 */
+    @Test
+    fun ridingCoarseOnly() {
+        render("13-riding-coarse.png") {
+            RidingContent(
+                state = UiRideState(
+                    phase = RidePhase.RECORDING,
+                    snapshot = runningSnapshot.copy(speedMps = 0.0, distanceM = 0.0),
+                    gps = GpsStatus(
+                        permissionGranted = true,
+                        providerEnabled = true,
+                        hasCoarseFix = true,
+                        bestAccuracyM = 100f,
+                    ),
+                ),
+                imperial = false,
+                locked = false,
+                onUnlock = {},
+                onPause = {},
+                onResume = {},
+                onLap = {},
+                onStop = {},
+            )
+        }
+    }
+
     @Test
     fun recording() {
         render("02-recording.png") {

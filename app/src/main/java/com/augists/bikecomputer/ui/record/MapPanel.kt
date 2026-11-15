@@ -44,8 +44,40 @@ internal fun MapPage(state: UiRideState) {
                 route = state.routePoints.map { it.lat to it.lon },
                 track = state.liveTrack,
             )
+            // 没有任何位置也没有路线时，地图只能显示空白海面/灰底，
+            // 必须在上面说清楚"为什么什么都没有、该怎么办"
+            if (center == null) {
+                NoLocationOverlay(reason = state.gps.label)
+            }
         } else {
             MapKeyHint()
+        }
+    }
+}
+
+@Composable
+private fun NoLocationOverlay(reason: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceElevated.copy(alpha = 0.92f))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(text = "还没有位置（$reason）", color = TextSecondary, fontSize = 14.sp)
+            Text(
+                text = "拿到定位后这里会显示地图和实时轨迹；" +
+                    "室内基本收不到卫星，到室外空旷处等待即可",
+                style = LabelStyle,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }

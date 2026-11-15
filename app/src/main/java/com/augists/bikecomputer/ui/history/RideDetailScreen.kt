@@ -43,8 +43,11 @@ import com.augists.bikecomputer.core.data.TrackPointEntity
 import com.augists.bikecomputer.core.export.GpxExport
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.map.TiandituStyle
+import com.augists.bikecomputer.core.model.GpsHints
 import com.augists.bikecomputer.ui.map.BaseMap
+import com.augists.bikecomputer.ui.record.WarningBanner
 import com.augists.bikecomputer.ui.theme.Accent
+import com.augists.bikecomputer.ui.theme.Amber
 import com.augists.bikecomputer.ui.theme.LabelStyle
 import com.augists.bikecomputer.ui.theme.Danger
 import com.augists.bikecomputer.ui.theme.SurfaceDark
@@ -106,6 +109,16 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
             StatsGrid(current.movingMs, current.elapsedMs, current.avgMovingSpeedMps, current.maxSpeedMps, current.ascentM, current.caloriesKcal)
 
             Spacer(Modifier.height(20.dp))
+            // 没有轨迹点时必须解释清楚，否则用户只看到一堆 0，以为是 app 坏了
+            GpsHints.finishedWarning(current.distanceM, points.size)?.let { warning ->
+                WarningBanner(
+                    text = warning,
+                    color = Amber,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(20.dp))
+            }
+
             if (points.size > 1) {
                 if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
                     Box(
