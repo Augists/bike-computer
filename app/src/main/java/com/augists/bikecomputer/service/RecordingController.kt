@@ -194,6 +194,15 @@ class RecordingController private constructor(private val app: Context) {
 
             loadActiveRoute()
 
+            // 上车前把上次用过的传感器自动连上，省得每次开骑都要进设置点一遍
+            if (settings.sensorAddress.isNotBlank() && !sensors.state.value.connected) {
+                sensors.connect(
+                    settings.sensorAddress,
+                    settings.sensorName.ifBlank { "传感器" },
+                )
+            }
+            sensors.setWheelCircumference(settings.wheelCircumferenceM)
+
             locationSource.start()
             _state.value = UiRideState(
                 phase = RidePhase.RECORDING,

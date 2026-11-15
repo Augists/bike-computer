@@ -126,6 +126,17 @@ internal fun SensorCard() {
             )
             SensorRow("踏频", sensorState.cadenceRpm?.let { "$it rpm" } ?: "—")
             SensorRow("心率", sensorState.heartRateBpm?.let { "$it bpm" } ?: "—")
+            // 连上了但没数据：心率设备大多需要"开始运动"才会推数据
+            if (sensorState.hrReady && sensorState.heartRateBpm == null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "已连上心率服务，正在等待数据。Apple Watch / 心率带通常要" +
+                        "先开始运动（手表：体能训练）才会开始广播。",
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+            }
         }
 
         if (found.isNotEmpty() && !sensorState.connected) {
