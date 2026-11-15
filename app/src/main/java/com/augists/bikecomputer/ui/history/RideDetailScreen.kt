@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -164,6 +165,18 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
                     }
                 },
             )
+            // 没有轨迹点时导出的 GPX 只有统计信息，导入 Strava 后是空的，
+            // 先说清楚，免得用户以为是导出失败
+            if (points.size < 2) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "这条记录没有轨迹点，导出的 GPX 不包含路线",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            }
 
             Spacer(Modifier.height(12.dp))
             DeleteButton(onClick = { showDeleteConfirm = true })

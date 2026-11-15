@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.augists.bikecomputer.MainActivity
 import com.augists.bikecomputer.R
 import com.augists.bikecomputer.core.format.Formatters
+import com.augists.bikecomputer.core.format.NotificationText
 import com.augists.bikecomputer.core.model.RidePhase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -136,9 +137,6 @@ class RecordingService : Service() {
 
     private fun buildNotification(state: UiRideState): Notification {
         val paused = state.phase == RidePhase.PAUSED
-        val speed = Formatters.speed(state.snapshot.speedMps)
-        val distance = Formatters.distance(state.snapshot.distanceM)
-        val duration = Formatters.duration(state.snapshot.elapsedMs)
 
         val contentIntent = PendingIntent.getActivity(
             this,
@@ -151,8 +149,9 @@ class RecordingService : Service() {
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ride)
-            .setContentTitle(if (paused) "已暂停" else "正在骑行")
-            .setContentText("$speed km/h · $distance km · $duration")
+            // 骑行时手机挂在车把上息屏，通知栏是唯一能看出"其实没在记轨迹"的地方
+            .setContentTitle(NotificationText.title(state.phase, state.gps))
+            .setContentText(NotificationText.text(state.snapshot, state.gps))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
