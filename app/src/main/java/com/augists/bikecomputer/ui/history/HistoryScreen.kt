@@ -33,6 +33,7 @@ import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.RideEntity
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.ui.theme.Accent
+import com.augists.bikecomputer.ui.theme.Amber
 import com.augists.bikecomputer.ui.theme.LabelStyle
 import com.augists.bikecomputer.ui.theme.SurfaceDark
 import com.augists.bikecomputer.ui.theme.TextPrimary
@@ -133,6 +134,16 @@ private fun RideRow(ride: RideEntity, onClick: () -> Unit) {
             if (!ride.finished) {
                 Spacer(Modifier.height(4.dp))
                 Text(text = "已恢复", style = LabelStyle.copy(fontSize = 11.sp))
+            }
+            // 没有里程基本等于没记到轨迹（多数是全程没拿到 GPS），
+            // 列表里就标出来，别让人点进去才发现是空的
+            if (ride.finished && ride.distanceM < 1.0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "无轨迹",
+                    style = LabelStyle.copy(fontSize = 11.sp),
+                    color = Amber,
+                )
             }
         }
     }

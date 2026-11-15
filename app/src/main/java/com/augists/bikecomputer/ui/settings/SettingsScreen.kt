@@ -3,6 +3,7 @@ package com.augists.bikecomputer.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -36,10 +38,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.model.GpsUiState
 import com.augists.bikecomputer.core.prefs.AppSettings
 import com.augists.bikecomputer.core.prefs.SettingsRepository
+import com.augists.bikecomputer.service.RecordingController
 import com.augists.bikecomputer.ui.history.ScreenHeader
 import com.augists.bikecomputer.ui.theme.Accent
+import com.augists.bikecomputer.ui.theme.Amber
+import com.augists.bikecomputer.ui.theme.Danger
 import com.augists.bikecomputer.ui.theme.LabelStyle
 import com.augists.bikecomputer.ui.theme.SurfaceDark
 import com.augists.bikecomputer.ui.theme.TextPrimary
@@ -61,6 +67,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
+            GpsDiagnosticsCard()
+            Spacer(Modifier.height(16.dp))
+
             SectionCard {
                 SwitchRow(
                     title = "英制单位",
@@ -102,6 +111,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 weight = settings.weightKg,
                 onCommit = { scope.launch { repository.setWeight(it) } },
             )
+
 
             Spacer(Modifier.height(16.dp))
             SectionCard {
@@ -273,3 +283,135 @@ private fun WeightCard(weight: Double, onCommit: (Double) -> Unit) {
 
 @Suppress("unused")
 private val PreviewStyle = LabelStyle
+
+/**
+ * 定位诊断卡片。
+ *
+ * "定位不准/收不到"是最常见的问题，但用户只能看到一句"正在搜星"。
+ * 这里把真实数据摆出来（卫星数、信噪比、精度），用户自己就能判断
+ * 是"再等等"还是"这台机器收不到信号"。
+ */
+@Composable
+private fun GpsDiagnosticsCard() {
+    val context = LocalContext.current
+    val controller = remember { RecordingController.get(context) }
+    val state by controller.state.collectAsStateWithLifecycle()
+    val gps = state.gps
+
+    // 打开设置页时也保持定位在跑，否则看到的永远是"搜星中"
+    val token = remember { Any() }
+    DisposableEffect(Unit) {
+        controller.beginLocationPreview(token)
+        onDispose { controller.endLocationPreview(token) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceDark)
+            .padding(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = "定位诊断", color = TextPrimary, fontSize = 15.sp)
+            Text(
+                text = gps.label,
+                color = when (gps.state) {
+                    GpsUiState.FIXED -> Accent
+                    GpsUiState.NO_PERMISSION, GpsUiState.LOCATION_DISABLED -> Danger
+                    else -> TextSecondary
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        DiagnosticRow("可见卫星", if (gps.satellites > 0) "${gps.satellites} 颗" else "—")
+        DiagnosticRow(
+            "参与定位",
+            "${gps.usedInFix} 颗",
+            highlight = gps.usedInFix > 0,
+        )
+        DiagnosticRow(
+            "最强信号",
+            if (gps.bestCn0DbHz > 0f) {
+                String.format(java.util.Locale.US, "%.1f dB-Hz", gps.bestCn0DbHz)
+            } else {
+                "无信号"
+            },
+            highlight = gps.bestCn0DbHz >= 20f,
+        )
+        if (gps.bestAccuracyM > 0f) {
+            DiagnosticRow(
+                "定位精度",
+                String.format(java.util.Locale.US, "±%.0f 米", gps.bestAccuracyM),
+            )
+        }
+
+        if ((gps.state == GpsUiState.SEARCHING || gps.state == GpsUiState.COARSE) &&
+            gps.satellites > 0 && gps.bestCn0DbHz <= 0f
+        ) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "能看到卫星但收不到任何信号：多是在室内/车内，或被金属挡住。" +
+                    "到室外空旷处再试；室外也这样说明这台机器的 GPS 天线有问题。" +
+                    if (gps.state == GpsUiState.COARSE) "当前位置来自基站/Wi-Fi 融合定位。" else "",
+                color = Amber,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1A222A))
+                    .clickable { controller.restartLocation() }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "重新定位", color = Accent, fontSize = 13.sp)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1A222A))
+                    .clickable {
+                        runCatching {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+                            )
+                        }
+                    }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "系统定位设置", color = TextSecondary, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticRow(label: String, value: String, highlight: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = label, color = TextSecondary, fontSize = 13.sp)
+        Text(
+            text = value,
+            color = if (highlight) Accent else TextPrimary,
+            fontSize = 13.sp,
+        )
+    }
+}

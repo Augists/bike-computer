@@ -86,6 +86,8 @@ class RecordingController private constructor(private val app: Context) {
         private const val FLUSH_INTERVAL_MS = 4_000L
         private const val FLUSH_BATCH = 15
         private const val TAG = "RideNav"
+        /** 恢复悬空骑行时，总时长上限（12 小时，超过必然是数据异常） */
+        private const val MAX_RECOVER_ELAPSED_MS = 12 * 60 * 60 * 1000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -244,6 +246,9 @@ class RecordingController private constructor(private val app: Context) {
 
             val result = recorder.finish(SystemClock.elapsedRealtime())
             locationSource.stop()
+            // 结束骑行后如果还有界面在预览定位（首页没销毁的情况），
+            // 必须把定位重新开起来，否则回到首页会一直卡在"正在搜星"。
+            if (previewOwners.isNotEmpty()) locationSource.start()
 
             flushPending(force = true)
 
@@ -502,16 +507,21 @@ class RecordingController private constructor(private val app: Context) {
                 }
             }
             val last = points.last()
-            val moving = last.elapsedMs
+            // 恢复时不能用最后一个点的 elapsedMs 直接当总时长：
+            // 那个值是"开机以来的毫秒数 - 开始时的毫秒数"，进程被杀/重启过之后
+            // 可能变成几十小时（历史上真出现过 72:27:25 这种记录）。
+            // 用墙钟时间差兜底，并且夹在合理区间内。
+            val wallElapsed = (last.wallMs - ride.startedAtMs).coerceIn(0L, MAX_RECOVER_ELAPSED_MS)
+            val moving = minOf(last.elapsedMs.coerceIn(0L, MAX_RECOVER_ELAPSED_MS), wallElapsed)
             runCatching {
                 dao.updateRide(
                     ride.copy(
                         endedAtMs = last.wallMs,
                         distanceM = distance,
-                        elapsedMs = moving,
+                        elapsedMs = wallElapsed,
                         movingMs = moving,
                         ascentM = ascent,
-                        avgSpeedMps = if (moving > 0) distance / (moving / 1000.0) else 0.0,
+                        avgSpeedMps = if (wallElapsed > 0) distance / (wallElapsed / 1000.0) else 0.0,
                         avgMovingSpeedMps = if (moving > 0) distance / (moving / 1000.0) else 0.0,
                         name = Formatters.rideTitle(ride.startedAtMs),
                         finished = true,
