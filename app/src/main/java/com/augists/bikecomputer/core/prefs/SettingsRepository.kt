@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -22,6 +23,11 @@ data class AppSettings(
     val autoLapKm: Int = 0,
     /** 转向语音播报 */
     val voiceCues: Boolean = true,
+    /** 车轮周长（米），速度传感器用它把圈速换算成车速 */
+    val wheelCircumferenceM: Double = 2.096,
+    /** 上次连接的传感器地址，方便自动重连 */
+    val sensorAddress: String = "",
+    val sensorName: String = "",
 )
 
 class SettingsRepository(private val context: Context) {
@@ -34,6 +40,9 @@ class SettingsRepository(private val context: Context) {
             keepScreenOn = prefs[KEY_KEEP_SCREEN_ON] ?: true,
             autoLapKm = prefs[KEY_AUTO_LAP_KM] ?: 0,
             voiceCues = prefs[KEY_VOICE_CUES] ?: true,
+            wheelCircumferenceM = prefs[KEY_WHEEL_CIRC] ?: 2.096,
+            sensorAddress = prefs[KEY_SENSOR_ADDRESS] ?: "",
+            sensorName = prefs[KEY_SENSOR_NAME] ?: "",
         )
     }
 
@@ -61,6 +70,17 @@ class SettingsRepository(private val context: Context) {
         context.settingsStore.edit { it[KEY_VOICE_CUES] = enabled }
     }
 
+    suspend fun setWheelCircumference(meters: Double) {
+        context.settingsStore.edit { it[KEY_WHEEL_CIRC] = meters.coerceIn(1.0, 3.0) }
+    }
+
+    suspend fun setSensor(address: String, name: String) {
+        context.settingsStore.edit {
+            it[KEY_SENSOR_ADDRESS] = address
+            it[KEY_SENSOR_NAME] = name
+        }
+    }
+
     private companion object {
         val KEY_WEIGHT = doublePreferencesKey("weight_kg")
         val KEY_AUTO_PAUSE = booleanPreferencesKey("auto_pause")
@@ -68,5 +88,8 @@ class SettingsRepository(private val context: Context) {
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEY_AUTO_LAP_KM = intPreferencesKey("auto_lap_km")
         val KEY_VOICE_CUES = booleanPreferencesKey("voice_cues")
+        val KEY_WHEEL_CIRC = doublePreferencesKey("wheel_circumference_m")
+        val KEY_SENSOR_ADDRESS = stringPreferencesKey("sensor_address")
+        val KEY_SENSOR_NAME = stringPreferencesKey("sensor_name")
     }
 }

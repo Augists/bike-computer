@@ -35,6 +35,8 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     private var lastLat = Double.NaN
     private var lastLon = Double.NaN
     private var lastFixElapsedMs = 0L
+    /** 上一次传感器速度的时刻，用于积分距离 */
+    private var lastSensorMs = 0L
     private var lastAltitudeM = Double.NaN
 
     private val speedWindow = ArrayDeque<Double>()
@@ -172,6 +174,38 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
                 caloriesKcal += Geo.metForSpeed(speedMps) * 3.5 * config.weightKg / 200.0 * (dt / 60_000.0)
             }
             maybeAutoLap(elapsedMs, events)
+        }
+        return events
+    }
+
+    /**
+     * 速度/踏频传感器上报的速度。
+     *
+     * 关键用途：**手机 GPS 收不到信号时，靠轮速计照样能记录速度和距离**。
+     * GPS 正在正常出点时不用它算距离（GPS 更准，也避免重复累加）。
+     */
+    fun onSensorSpeed(speedMps: Double, elapsedMs: Long): List<RecorderEvent> {
+        if (phase != RidePhase.RECORDING && phase != RidePhase.PAUSED) return emptyList()
+        if (!speedMps.isFinite() || speedMps < 0) return emptyList()
+
+        val events = mutableListOf<RecorderEvent>()
+        val now = elapsedMs
+        val dtMs = if (lastSensorMs == 0L) 0L else (now - lastSensorMs).coerceIn(0L, 3_000L)
+        lastSensorMs = now
+
+        pushSpeed(speedMps.coerceAtMost(config.maxSpeedMps))
+        if (speedMps > maxSpeedMps) maxSpeedMps = speedMps
+        if (speedMps > lapMaxSpeed) lapMaxSpeed = speedMps
+
+        // GPS 三秒内还有点在出，就说明定位正常，距离交给 GPS 算
+        val gpsActive = lastFixElapsedMs > 0L && (now - lastFixElapsedMs) < GPS_PREFERRED_WINDOW_MS
+        if (phase == RidePhase.RECORDING && !gpsActive && dtMs > 0L) {
+            distanceM += speedMps * dtMs / 1000.0
+            maybeAutoLap(now, events)
+        }
+
+        if (phase == RidePhase.RECORDING || (phase == RidePhase.PAUSED && autoPaused)) {
+            updateAutoPause(speedMps, now, events)
         }
         return events
     }
@@ -354,5 +388,10 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         val dd = last[0] - first[0]
         if (dd < 10.0) return 0.0
         return ((last[1] - first[1]) / dd * 100.0).coerceIn(-30.0, 30.0)
+    }
+
+    companion object {
+        /** GPS 在这个时间窗内还有新点，就不使用传感器积分距离（避免重复累加） */
+        private const val GPS_PREFERRED_WINDOW_MS = 3_000L
     }
 }

@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.R
+import com.augists.bikecomputer.core.ble.BleSensorState
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.GpsHints
@@ -446,7 +447,7 @@ internal fun RidingContent(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { page ->
                 when (page) {
-                    0 -> MainPage(state.snapshot, imperial)
+                    0 -> MainPage(state.snapshot, imperial, state.sensors)
                     1 -> MapPage(state = state)
                     2 -> DetailPage(state.snapshot, imperial)
                     else -> RoutePage(state = state, imperial = imperial)
@@ -536,7 +537,11 @@ private fun StatusRow(state: UiRideState, onGpsAction: () -> Unit) {
 }
 
 @Composable
-private fun MainPage(snapshot: RideSnapshot, imperial: Boolean) {
+private fun MainPage(
+    snapshot: RideSnapshot,
+    imperial: Boolean,
+    sensors: BleSensorState = BleSensorState(),
+) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -573,6 +578,30 @@ private fun MainPage(snapshot: RideSnapshot, imperial: Boolean) {
                 value = Formatters.speed(snapshot.avgMovingSpeedMps, imperial),
                 unit = Formatters.speedUnit(imperial),
             )
+        }
+        // 连了传感器才显示心率/踏频，没连就不占地方
+        if (sensors.heartRateBpm != null || sensors.cadenceRpm != null) {
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                if (sensors.heartRateBpm != null) {
+                    MetricCell(
+                        label = "心率",
+                        value = sensors.heartRateBpm.toString(),
+                        unit = "bpm",
+                        valueColor = Danger,
+                    )
+                }
+                if (sensors.cadenceRpm != null) {
+                    MetricCell(
+                        label = "踏频",
+                        value = sensors.cadenceRpm.toString(),
+                        unit = "rpm",
+                    )
+                }
+            }
         }
     }
 }

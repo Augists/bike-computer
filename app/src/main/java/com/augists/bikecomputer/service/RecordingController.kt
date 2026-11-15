@@ -3,6 +3,8 @@ package com.augists.bikecomputer.service
 import android.content.Context
 import android.os.SystemClock
 import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.ble.BleSensorManager
+import com.augists.bikecomputer.core.ble.BleSensorState
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.LapEntity
 import com.augists.bikecomputer.core.data.RideEntity
@@ -64,6 +66,8 @@ data class UiRideState(
     val currentLon: Double? = null,
     /** 本次骑行已走的轨迹点（lat, lon），供地图画线 */
     val liveTrack: List<Pair<Double, Double>> = emptyList(),
+    /** BLE 传感器状态（速度/踏频/心率） */
+    val sensors: BleSensorState = BleSensorState(),
 )
 
 /**
@@ -88,10 +92,15 @@ class RecordingController private constructor(private val app: Context) {
         private const val TAG = "RideNav"
         /** 恢复悬空骑行时，总时长上限（12 小时，超过必然是数据异常） */
         private const val MAX_RECOVER_ELAPSED_MS = 12 * 60 * 60 * 1000L
+
+        /** 传感器超过这么久没上报，就认为它掉线了，不再用它的速度 */
+        private const val SENSOR_STALE_MS = 5_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val locationSource = AndroidLocationSource(app)
+    /** BLE 速度/踏频/心率传感器：GPS 收不到信号时靠它继续记录 */
+    val sensors = BleSensorManager(app)
     private val dao = AppDatabase.get(app).rideDao()
     private val settingsRepository = SettingsRepository(app)
 
@@ -150,6 +159,10 @@ class RecordingController private constructor(private val app: Context) {
             locationSource.fixes.collect { fix ->
                 _state.update { it.copy(currentLat = fix.lat, currentLon = fix.lon) }
             }
+        }
+        // 传感器状态直接进 UI 状态，表盘和设置页都从这里读
+        scope.launch {
+            sensors.state.collect { sensor -> _state.update { it.copy(sensors = sensor) } }
         }
     }
 
@@ -412,7 +425,9 @@ class RecordingController private constructor(private val app: Context) {
         tickerJob = scope.launch {
             while (isActive) {
                 delay(500)
-                recorder.onTick(SystemClock.elapsedRealtime())
+                val nowElapsed = SystemClock.elapsedRealtime()
+                handleEvents(recorder.onTick(nowElapsed))
+                feedSensorSpeed(nowElapsed)
                 if (liveTrackDirty) {
                     liveTrackDirty = false
                     val snapshot = liveTrack.toList()
@@ -421,6 +436,20 @@ class RecordingController private constructor(private val app: Context) {
                 publish()
             }
         }
+    }
+
+    /**
+     * 把 BLE 速度传感器的速度喂给记录引擎。
+     *
+     * 这是 GPS 不可用时的兜底：轮速计照常给出速度，距离按速度积分出来，
+     * 至少这趟骑行不会只剩一个 0。
+     */
+    private fun feedSensorSpeed(nowElapsed: Long) {
+        val sensor = _state.value.sensors
+        if (!sensor.connected || sensor.lastUpdateMs <= 0L) return
+        if (System.currentTimeMillis() - sensor.lastUpdateMs > SENSOR_STALE_MS) return
+        val speed = sensor.speedMps ?: return
+        handleEvents(recorder.onSensorSpeed(speed, nowElapsed))
     }
 
     private fun handleEvents(events: List<RecorderEvent>) {

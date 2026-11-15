@@ -69,6 +69,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         ) {
             GpsDiagnosticsCard()
             Spacer(Modifier.height(16.dp))
+            SensorCard()
+            Spacer(Modifier.height(16.dp))
 
             SectionCard {
                 SwitchRow(
