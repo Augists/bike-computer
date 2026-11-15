@@ -71,6 +71,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             SensorCard()
             Spacer(Modifier.height(16.dp))
+            BackupCard()
+            Spacer(Modifier.height(16.dp))
 
             SectionCard {
                 SwitchRow(

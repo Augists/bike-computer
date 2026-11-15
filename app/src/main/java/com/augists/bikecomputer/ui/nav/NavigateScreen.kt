@@ -42,6 +42,7 @@ import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.nav.AmapRoutingProvider
 import com.augists.bikecomputer.core.nav.NavException
 import com.augists.bikecomputer.core.nav.Place
+import com.augists.bikecomputer.core.nav.StraightLineRouter
 import com.augists.bikecomputer.core.route.RouteImportResult
 import com.augists.bikecomputer.core.route.RouteImporter
 import com.augists.bikecomputer.service.RecordingController
@@ -129,14 +130,8 @@ fun NavigateScreen(
         scope.launch {
             busy = true
             message = null
-            try {
-                val route = provider.planBikeRoute(
-                    fromLat = fromLat,
-                    fromLon = fromLon,
-                    toLat = place.lat,
-                    toLon = place.lon,
-                    routeName = place.name,
-                )
+
+            suspend fun saveAndOpen(route: com.augists.bikecomputer.core.route.Route) {
                 val saved = withContext(Dispatchers.IO) {
                     RouteImporter.saveRoute(dao, route)
                 }
@@ -151,6 +146,29 @@ fun NavigateScreen(
                     }
                     is RouteImportResult.Failure -> showMessage(saved.reason, true)
                 }
+            }
+
+            try {
+                val route = provider.planBikeRoute(
+                    fromLat = fromLat,
+                    fromLon = fromLon,
+                    toLat = place.lat,
+                    toLon = place.lon,
+                    routeName = place.name,
+                )
+                saveAndOpen(route)
+            } catch (e: NavException.Network) {
+                // 没网络时别把用户晾在错误页：按直线方向给一条兜底路线，
+                // 至少还能看到方向和剩余距离（诚实标注"直线导航"）
+                val fallback = StraightLineRouter.plan(
+                    fromLat = fromLat,
+                    fromLon = fromLon,
+                    toLat = place.lat,
+                    toLon = place.lon,
+                    name = StraightLineRouter.fallbackName(place.name),
+                )
+                saveAndOpen(fallback)
+                showMessage("没有网络：已按直线方向生成路线，只作方向参考", false)
             } catch (e: Exception) {
                 showMessage(e.message ?: "规划失败", true)
             } finally {
