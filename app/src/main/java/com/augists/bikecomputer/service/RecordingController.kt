@@ -383,6 +383,10 @@ class RecordingController private constructor(private val app: Context) {
                         speedMps = sample.speedMps,
                         bearingDeg = sample.bearingDeg,
                         accuracyM = sample.accuracyM,
+                        // 传感器可能中途掉线，取当前值即可：掉线后是 0/旧值，
+                        // 详情页只统计有值（>0）的点
+                        hrBpm = _state.value.sensors.heartRateBpm ?: 0,
+                        cadenceRpm = _state.value.sensors.cadenceRpm ?: 0,
                     )
                 }
                 flushPending(force = false)

@@ -109,6 +109,8 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
 
             StatsGrid(current.movingMs, current.elapsedMs, current.avgMovingSpeedMps, current.maxSpeedMps, current.ascentM, current.caloriesKcal)
 
+            SensorStatsCard(points)
+
             Spacer(Modifier.height(20.dp))
             // 没有轨迹点时必须解释清楚，否则用户只看到一堆 0，以为是 app 坏了
             GpsHints.finishedWarning(current.distanceM, points.size)?.let { warning ->

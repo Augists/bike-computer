@@ -39,6 +39,10 @@ data class TrackPointEntity(
     val speedMps: Double,
     val bearingDeg: Float,
     val accuracyM: Float,
+    /** 心率（bpm），0 表示当次没连心率带 */
+    val hrBpm: Int = 0,
+    /** 踏频（rpm），0 表示当次没连踏频计 */
+    val cadenceRpm: Int = 0,
 )
 
 @Entity(

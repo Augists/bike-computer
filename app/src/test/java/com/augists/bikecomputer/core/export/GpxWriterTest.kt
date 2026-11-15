@@ -3,6 +3,7 @@ package com.augists.bikecomputer.core.export
 import com.augists.bikecomputer.core.data.RideEntity
 import com.augists.bikecomputer.core.data.TrackPointEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -61,5 +62,41 @@ class GpxWriterTest {
         val doc = factory.newDocumentBuilder()
             .parse(ByteArrayInputStream(gpx.toByteArray(Charsets.UTF_8)))
         assertEquals(0, doc.getElementsByTagName("trkpt").length)
+    }
+
+    @Test
+    fun `心率踏频写进 Garmin 扩展且可被解析`() {
+        val withSensors = listOf(
+            TrackPointEntity(
+                "ride-1", 0, 1_700_000_000_000L, 0L, 39.9000, 116.4000,
+                50.0, 5.0, 0f, 5f, hrBpm = 128, cadenceRpm = 84,
+            ),
+            TrackPointEntity(
+                "ride-1", 1, 1_700_000_001_000L, 1000L, 39.9001, 116.4000,
+                51.0, 5.5, 0f, 5f, hrBpm = 131, cadenceRpm = 86,
+            ),
+        )
+        val gpx = GpxWriter.build(ride, withSensors, "带心率")
+
+        assertTrue("心率扩展存在", gpx.contains("<gpxtpx:hr>128</gpxtpx:hr>"))
+        assertTrue("踏频扩展存在", gpx.contains("<gpxtpx:cad>84</gpxtpx:cad>"))
+
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = true
+        val doc = factory.newDocumentBuilder()
+            .parse(ByteArrayInputStream(gpx.toByteArray(Charsets.UTF_8)))
+        assertEquals(2, doc.getElementsByTagNameNS(GPXTpx_NS, "hr").length)
+        assertEquals(2, doc.getElementsByTagNameNS(GPXTpx_NS, "cad").length)
+    }
+
+    @Test
+    fun `没有传感器数据时不写空的扩展块`() {
+        val gpx = GpxWriter.build(ride, points, "无传感器")
+        assertFalse("不应该出现空的心率扩展", gpx.contains("<gpxtpx:hr>"))
+        assertFalse(gpx.contains("gpxtpx:TrackPointExtension"))
+    }
+
+    private companion object {
+        const val GPXTpx_NS = "http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
     }
 }

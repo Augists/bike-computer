@@ -67,6 +67,7 @@ internal fun SensorCard() {
     val sensorState = rideState.sensors
 
     var wheel by remember { mutableStateOf(CscCalculator.DEFAULT_WHEEL_CIRCUMFERENCE_M) }
+    var includeAll by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -107,6 +108,16 @@ internal fun SensorCard() {
             lineHeight = 17.sp,
         )
 
+        sensorState.lastError?.let { error ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = error,
+                color = Danger,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+        }
+
         if (sensorState.connected) {
             Spacer(Modifier.height(10.dp))
             SensorRow(
@@ -137,7 +148,7 @@ internal fun SensorCard() {
                             text = buildString {
                                 if (sensor.hasCsc) append("速度/踏频 ")
                                 if (sensor.hasHeartRate) append("心率")
-                                if (isEmpty()) append("未知传感器")
+                                if (isEmpty()) append("连接后自动识别服务")
                             },
                             color = TextSecondary,
                             fontSize = 12.sp,
@@ -146,6 +157,40 @@ internal fun SensorCard() {
                     Text(text = "连接", color = Accent, fontSize = 13.sp)
                 }
             }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        // Apple Watch 的心率广播只在体能训练期间存在，而且广播包里不一定带服务 UUID，
+        // 这里给一句明确的操作说明，省得用户以为连不上
+        Text(
+            text = "Apple Watch：先在手表上开始「体能训练」，并在 iPhone 的 Watch App → " +
+                "体能训练 → 打开「广播心率」，再回来扫描。",
+            color = TextSecondary.copy(alpha = 0.85f),
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    includeAll = !includeAll
+                    manager.setIncludeAllDevices(includeAll)
+                }
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "显示全部 BLE 设备",
+                color = TextSecondary,
+                fontSize = 12.sp,
+            )
+            Text(
+                text = if (includeAll) "已开启（扫描时生效）" else "关闭",
+                color = if (includeAll) Accent else TextSecondary,
+                fontSize = 12.sp,
+            )
         }
 
         Spacer(Modifier.height(12.dp))

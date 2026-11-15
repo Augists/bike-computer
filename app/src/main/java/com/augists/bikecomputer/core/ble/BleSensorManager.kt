@@ -46,6 +46,8 @@ data class BleSensorState(
     val heartRateBpm: Int? = null,
     /** 最近一次收到数据的时刻（墙钟），用于判断数据是否还新鲜 */
     val lastUpdateMs: Long = 0L,
+    /** 连接/订阅失败等错误，给界面显示 */
+    val lastError: String? = null,
 ) {
     val connected: Boolean get() = connectedAddress != null
 }
@@ -72,6 +74,13 @@ class BleSensorManager(private val context: Context) {
 
     private var gatt: BluetoothGatt? = null
     private var wheelCircumferenceM = CscCalculator.DEFAULT_WHEEL_CIRCUMFERENCE_M
+
+    /** 是否显示所有 BLE 设备（有些心率设备广播里不带服务 UUID） */
+    private var includeAllDevices = false
+
+    fun setIncludeAllDevices(enabled: Boolean) {
+        includeAllDevices = enabled
+    }
 
     fun isSupported(): Boolean =
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
@@ -132,11 +141,12 @@ class BleSensorManager(private val context: Context) {
             val services = record.serviceUuids?.map { it.uuid } ?: emptyList()
             val hasCsc = services.contains(CSC_SERVICE)
             val hasHr = services.contains(HR_SERVICE)
-            // 只收标准骑行传感器，避免界面上塞满一堆无关设备
-            if (!hasCsc && !hasHr) return
+            val rawName = record.deviceName ?: runCatching { result.device.name }.getOrNull()
+            // Apple Watch 广播心率时不保证把 0x180D 放进广播包，
+            // 所以不能只看服务 UUID，否则手表根本不显示。
+            if (!SensorFilter.shouldShow(rawName, hasCsc, hasHr, includeAllDevices)) return
             val address = result.device.address ?: return
-            val name = record.deviceName
-                ?: result.device.name
+            val name = rawName
                 ?: if (hasCsc) "速度/踏频传感器" else "心率传感器"
             val sensor = DiscoveredSensor(address, name, hasCsc, hasHr)
             _found.update { current ->
@@ -225,13 +235,31 @@ class BleSensorManager(private val context: Context) {
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 log("服务发现失败 status=$status")
+                _state.update { it.copy(lastError = "连接成功但读取服务失败（status=$status）") }
                 return
             }
             val csc = gatt.getService(CSC_SERVICE)?.getCharacteristic(CSC_MEASUREMENT)
             val hr = gatt.getService(HR_SERVICE)?.getCharacteristic(HR_MEASUREMENT)
+
+            if (csc == null && hr == null) {
+                // 连上了但没有标准服务：多半是连错了设备，或者手表没在广播
+                val hint = if (SensorFilter.isAppleWatch(_state.value.connectedName)) {
+                    "这台设备没有心率服务。Apple Watch 需要先在手表上开始「体能训练」，" +
+                        "并在 iPhone 的 Watch App → 体能训练 → 打开「广播心率」"
+                } else {
+                    "这个设备没有提供标准心率/速度服务，换一个试试"
+                }
+                log("连接成功但没有可用服务：${_state.value.connectedName}")
+                _state.update { it.copy(lastError = hint) }
+                runCatching { gatt.disconnect() }
+                return
+            }
+
             if (csc != null) enableNotifications(gatt, csc)
             if (hr != null) enableNotifications(gatt, hr)
-            _state.update { it.copy(cscReady = csc != null, hrReady = hr != null) }
+            _state.update {
+                it.copy(cscReady = csc != null, hrReady = hr != null, lastError = null)
+            }
             log("服务就绪 csc=${csc != null} hr=${hr != null}")
         }
 

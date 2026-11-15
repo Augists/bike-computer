@@ -37,9 +37,26 @@ object GpxWriter {
                 sb.append("        <ele>").append(fmt(p.altitudeM, 2)).append("</ele>\n")
             }
             sb.append("        <time>").append(iso(p.wallMs)).append("</time>\n")
-            if (p.speedMps.isFinite() && p.speedMps > 0) {
+            val hasSpeed = p.speedMps.isFinite() && p.speedMps > 0
+            val hasHr = p.hrBpm > 0
+            val hasCad = p.cadenceRpm > 0
+            if (hasSpeed || hasHr || hasCad) {
                 sb.append("        <extensions>\n")
-                sb.append("          <speed>").append(fmt(p.speedMps, 3)).append("</speed>\n")
+                if (hasSpeed) {
+                    sb.append("          <speed>").append(fmt(p.speedMps, 3)).append("</speed>\n")
+                }
+                // Garmin TrackPointExtension：Strava / Garmin Connect 都能读心率与踏频
+                if (hasHr || hasCad) {
+                    sb.append("          <gpxtpx:TrackPointExtension>\n")
+                    if (hasHr) {
+                        sb.append("            <gpxtpx:hr>").append(p.hrBpm).append("</gpxtpx:hr>\n")
+                    }
+                    if (hasCad) {
+                        sb.append("            <gpxtpx:cad>").append(p.cadenceRpm)
+                            .append("</gpxtpx:cad>\n")
+                    }
+                    sb.append("          </gpxtpx:TrackPointExtension>\n")
+                }
                 sb.append("        </extensions>\n")
             }
             sb.append("      </trkpt>\n")
