@@ -115,6 +115,9 @@ class RecordingController private constructor(private val app: Context) {
     /** 本次骑行已走的点，用于地图实时画线 */
     private val liveTrack = mutableListOf<Pair<Double, Double>>()
 
+    /** 有新的轨迹点、但还没同步给 UI（避免每个点都全量复制列表） */
+    private var liveTrackDirty = false
+
     private val turnAnnouncer = TurnAnnouncer()
     private var voiceCoach: VoiceCoach? = null
     private var voiceCuesEnabled = true
@@ -173,6 +176,7 @@ class RecordingController private constructor(private val app: Context) {
             lastFlushMs = nowElapsed
             pending.clear()
             liveTrack.clear()
+            liveTrackDirty = false
             dao.upsertRide(RideEntity(id = id, startedAtMs = startWallMs))
 
             loadActiveRoute()
@@ -289,6 +293,7 @@ class RecordingController private constructor(private val app: Context) {
             routePoints = emptyList()
             routeName = null
             liveTrack.clear()
+            liveTrackDirty = false
             turnAnnouncer.reset()
             rerouteDecider.reset()
             routingProvider = null
@@ -371,12 +376,15 @@ class RecordingController private constructor(private val app: Context) {
 
                 val progress = routeTracker?.onFix(fix.lat, fix.lon)
                 liveTrack += fix.lat to fix.lon
+                // 轨迹点 1 Hz 增长，每来一个点就复制一次整个列表是 O(n²)，
+                // 骑两小时就是上万次全量复制。这里只标记"有新点"，
+                // 由 2 Hz 的 ticker 统一复制一次。
+                liveTrackDirty = true
                 _state.update {
                     it.copy(
                         routeProgress = progress ?: it.routeProgress,
                         currentLat = fix.lat,
                         currentLon = fix.lon,
-                        liveTrack = if (liveTrack.size % 3 == 0) liveTrack.toList() else it.liveTrack,
                     )
                 }
                 if (progress != null && voiceCuesEnabled) {
@@ -405,6 +413,11 @@ class RecordingController private constructor(private val app: Context) {
             while (isActive) {
                 delay(500)
                 recorder.onTick(SystemClock.elapsedRealtime())
+                if (liveTrackDirty) {
+                    liveTrackDirty = false
+                    val snapshot = liveTrack.toList()
+                    _state.update { it.copy(liveTrack = snapshot) }
+                }
                 publish()
             }
         }
