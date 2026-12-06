@@ -5,23 +5,51 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 表盘外环 -->
+    <!-- 240° 码表外圈底弧（以 54,54 为圆心，半径 25，从左下 150° 到右下 30°） -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M34,60 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0"
-        android:strokeColor="#00E5FF"
-        android:strokeWidth="4" />
-
-    <!-- 指针 -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,60 L68,42"
-        android:strokeColor="#00E5FF"
+        android:pathData="M32.35,66.5 A25,25 0 1,1 75.65,66.5"
+        android:strokeColor="#3A424B"
         android:strokeLineCap="round"
-        android:strokeWidth="4" />
+        android:strokeWidth="5.5" />
 
-    <!-- 中心点 -->
+    <!-- 国际安全橙高亮速度弧段（约 150° -> 335°，动感加速区） -->
     <path
-        android:fillColor="#FFB300"
-        android:pathData="M54,60 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+        android:fillColor="#00000000"
+        android:pathData="M32.35,66.5 A25,25 0 1,1 76.66,43.43"
+        android:strokeColor="#FF4D00"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.5" />
+
+    <!-- 顶部 12 点瑞士精密刻度线 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,34.5 L54,39.5"
+        android:strokeColor="#F4F5F0"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.6" />
+
+    <!-- 粗壮白色速度指针 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,55 L69.5,41.5"
+        android:strokeColor="#F4F5F0"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
+
+    <!-- 中心双层轴帽 -->
+    <path
+        android:fillColor="#F4F5F0"
+        android:pathData="M54,55 m-5.2,0 a5.2,5.2 0 1,0 10.4,0 a5.2,5.2 0 1,0 -10.4,0" />
+    <path
+        android:fillColor="#FF4D00"
+        android:pathData="M54,55 m-2.3,0 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0" />
+
+    <!-- 底部短横基线，平衡 240° 开口视觉重心 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M45,70.5 L63,70.5"
+        android:strokeColor="#F4F5F0"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.0" />
 </vector>

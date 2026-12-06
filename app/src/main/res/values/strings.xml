@@ -28,7 +28,10 @@
     <string name="settings">设置</string>
     <string name="back">返回</string>
     <string name="empty_history">还没有骑行记录\n骑完第一次就会出现在这里</string>
+    <string name="export_track">导出轨迹</string>
     <string name="export_gpx">导出 GPX</string>
+    <string name="export_tcx">导出 TCX</string>
+    <string name="share_poster">分享海报</string>
     <string name="delete">删除</string>
     <string name="confirm_stop_title">结束本次骑行？</string>
     <string name="confirm_stop_text">结束后将保存记录。</string>
@@ -43,7 +46,11 @@
     <string name="units_metric">公制 (km)</string>
     <string name="units_imperial">英制 (mi)</string>
     <string name="keep_screen_on">屏幕常亮</string>
-    <string name="about">关于</string>
+    <string name="power_save_mode">省电模式</string>
+    <string name="power_save_mode_desc">允许息屏并将 GPS 采样间隔降为 2 秒，适合长途续航</string>
+    <string name="volume_key_lap">音量键计圈</string>
+    <string name="about">关于与合规</string>
+    <string name="privacy_policy">隐私政策与权限说明</string>
     <string name="version_fmt">版本 %1$s</string>
 
     <!-- 通知 -->

@@ -1,52 +1,75 @@
 package com.augists.bikecomputer.ui.record
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.BatteryManager
 import android.os.Build
 import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -54,8 +77,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.R
 import com.augists.bikecomputer.core.ble.BleSensorState
 import com.augists.bikecomputer.core.format.Formatters
-import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.GpsHints
+import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.GpsUiState
 import com.augists.bikecomputer.core.model.RidePhase
 import com.augists.bikecomputer.core.model.RideSnapshot
@@ -64,15 +87,13 @@ import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.service.RecordingController
 import com.augists.bikecomputer.service.RecordingService
 import com.augists.bikecomputer.service.UiRideState
-import com.augists.bikecomputer.ui.theme.Accent
-import com.augists.bikecomputer.ui.theme.Amber
-import com.augists.bikecomputer.ui.theme.Bg
-import com.augists.bikecomputer.ui.theme.Danger
+import com.augists.bikecomputer.ui.components.BikeIcons
+import com.augists.bikecomputer.ui.theme.BikeTheme
 import com.augists.bikecomputer.ui.theme.HudNumber
+import com.augists.bikecomputer.ui.theme.HudNumberSmall
 import com.augists.bikecomputer.ui.theme.LabelStyle
-import com.augists.bikecomputer.ui.theme.SurfaceElevated
-import com.augists.bikecomputer.ui.theme.TextPrimary
-import com.augists.bikecomputer.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun RecordScreen(
@@ -86,19 +107,17 @@ fun RecordScreen(
     val context = LocalContext.current
     val controller = remember { RecordingController.get(context) }
     val settingsRepository = remember { SettingsRepository(context) }
+    val scope = rememberCoroutineScope()
     val state by controller.state.collectAsStateWithLifecycle()
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
 
-    // 首页显示当前跟随的路线，让用户知道"开始骑行"会跟着哪条路走
     val dao = remember { com.augists.bikecomputer.core.data.AppDatabase.get(context).rideDao() }
     val routes by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = emptyList())
     val activeRoute = routes.firstOrNull { it.active }
-    // 首页顺便显示一下上次骑了多少，打开 app 就有个参照
     val lastRide by dao.observeLastRide().collectAsStateWithLifecycle(initialValue = null)
 
     var locked by rememberSaveable { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
-    // 用户拒绝过一次权限后，再点"去开启权限"就直接跳系统设置（运行时弹窗不会再出现）
     var permissionAsked by rememberSaveable { mutableStateOf(false) }
     var pendingRideAction by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -122,7 +141,6 @@ fun RecordScreen(
         Unit
     }
 
-    // 需要申请的权限：定位是硬性要求；通知权限缺失不应该挡住开始骑行。
     val missingPermissions: () -> Array<String> = {
         buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -144,11 +162,7 @@ fun RecordScreen(
     ) { _ ->
         val action = pendingRideAction
         pendingRideAction = null
-        // 不要读 result map：如果用户之前已授予定位、只缺通知权限，
-        // 回调里根本没有定位权限这一项，会把"已授权"误判成拒绝，
-        // 表现就是点"开始骑行"没有任何反应。这里回查真实权限。
         if (hasFineLocation()) {
-            // 之前是在"没权限"状态下注册的监听，必须重新注册一次才会有数据
             controller.restartLocation()
             action?.let(startRide)
         } else {
@@ -156,7 +170,6 @@ fun RecordScreen(
         }
     }
 
-    // 点"开始骑行"：权限齐了立刻开始，否则先申请；回调里再开始，避免用户多点一次。
     val ensurePermissionAndStart: (String) -> Unit = { action ->
         val missing = missingPermissions()
         if (missing.isEmpty()) {
@@ -167,7 +180,6 @@ fun RecordScreen(
         }
     }
 
-    // 点"去开启权限"：先弹运行时权限；已经拒绝过就跳应用详情页
     val requestLocationPermission: () -> Unit = {
         val missing = missingPermissions()
         if (missing.isEmpty() || permissionAsked) openAppSettings() else permissionLauncher.launch(missing)
@@ -180,29 +192,40 @@ fun RecordScreen(
         Unit
     }
 
-    // Android 12+ 用户可以只给"大致位置"：FINE 没有就定位不可用，文案要说清楚
     val coarseOnly = !hasFineLocation() &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
 
     val riding = state.phase != RidePhase.IDLE
 
-    // 屏幕常亮：只在骑行中、且用户允许时打开
+    // 骑行中按返回键防误退：锁定时阻断并提示长按解锁；未锁定时需 2 秒内连按两次才退回桌面
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    BackHandler(enabled = riding) {
+        if (locked) {
+            Toast.makeText(context, "已锁定，长按解锁后操作", Toast.LENGTH_SHORT).show()
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressMs < 2000L) {
+                (context as? android.app.Activity)?.moveTaskToBack(true)
+            } else {
+                lastBackPressMs = now
+                Toast.makeText(context, "再按一次返回桌面，后台将继续记录", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val view = LocalView.current
-    DisposableEffect(riding, settings.keepScreenOn) {
-        view.keepScreenOn = riding && settings.keepScreenOn
+    DisposableEffect(riding, settings.keepScreenOn, settings.powerSaveMode) {
+        view.keepScreenOn = riding && settings.keepScreenOn && !settings.powerSaveMode
         onDispose { view.keepScreenOn = false }
     }
 
-    // 未开始时也监听 GPS，让用户出发前就知道信号好不好。
-    // 用 owner 令牌，生命周期严格跟着这个页面：反复启停会让 GNSS 引擎不停冷启动，
-    // 永远等不到星（这是"一直定位中"的根因之一）。
     val previewToken = remember { Any() }
     DisposableEffect(Unit) {
         controller.beginLocationPreview(previewToken)
         onDispose { controller.endLocationPreview(previewToken) }
     }
-    // 只在"第一次开始"时自动上锁；暂停后继续不重新上锁
+
     var lastPhase by remember { mutableStateOf(RidePhase.IDLE) }
     LaunchedEffect(state.phase) {
         if (state.phase == RidePhase.RECORDING && lastPhase == RidePhase.IDLE) locked = true
@@ -210,7 +233,6 @@ fun RecordScreen(
         lastPhase = state.phase
     }
 
-    // 结束后自动进入详情页，能马上看到这次骑行的结果
     LaunchedEffect(state.lastFinishedRideId) {
         state.lastFinishedRideId?.let { id ->
             onOpenRideDetail(id)
@@ -225,10 +247,18 @@ fun RecordScreen(
         }
     }
 
+    val toggleNight: () -> Unit = {
+        scope.launch { settingsRepository.setNightMode(!settings.nightMode) }
+        Unit
+    }
+
+    val batteryPercent = if (riding) rememberBatteryPercent() else null
+    val wallClock = if (riding) rememberWallClock() else null
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Bg),
+            .background(BikeTheme.colors.bg),
     ) {
         if (!riding) {
             IdleContent(
@@ -248,8 +278,17 @@ fun RecordScreen(
                 onNavigate = onOpenNavigate,
                 activeRouteName = activeRoute?.name,
                 activeRouteDistanceM = activeRoute?.totalDistanceM ?: 0.0,
+                imperial = settings.imperialUnits,
                 onOpenActiveRoute = activeRoute?.let {
                     { onOpenRoutePreview(it.id) }
+                },
+                onClearActiveRoute = activeRoute?.let {
+                    {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { dao.clearActiveRoute() }
+                        }
+                        Unit
+                    }
                 },
                 lastRideSummary = lastRide?.let { ride ->
                     "${Formatters.rideTitle(ride.startedAtMs)} · " +
@@ -262,6 +301,9 @@ fun RecordScreen(
                 onOpenLocationSettings = openLocationSettings,
                 onRetryLocation = { controller.restartLocation() },
                 coarseOnly = coarseOnly,
+                sensors = state.sensors,
+                nightMode = settings.nightMode,
+                onToggleNightMode = toggleNight,
             )
         } else {
             RidingContent(
@@ -269,6 +311,7 @@ fun RecordScreen(
                 imperial = settings.imperialUnits,
                 locked = locked,
                 onUnlock = { locked = false },
+                onLock = { locked = true },
                 onPause = { controller.pause() },
                 onResume = { controller.resume() },
                 onLap = { controller.lap() },
@@ -280,31 +323,39 @@ fun RecordScreen(
                         controller.restartLocation()
                     }
                 },
+                nightMode = settings.nightMode,
+                onToggleNightMode = toggleNight,
+                batteryPercent = batteryPercent,
+                wallClock = wallClock,
             )
         }
     }
 
     if (showStopConfirm) {
+        val c = BikeTheme.colors
         AlertDialog(
             onDismissRequest = { showStopConfirm = false },
-            title = { Text(stringResource(R.string.confirm_stop_title)) },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text(stringResource(R.string.confirm_stop_title), fontWeight = FontWeight.Bold) },
             text = { Text(stringResource(R.string.confirm_stop_text)) },
             confirmButton = {
                 TextButton(onClick = {
                     showStopConfirm = false
                     controller.stop()
-                }) { Text(stringResource(R.string.confirm)) }
+                }) { Text(stringResource(R.string.confirm), color = c.danger, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showStopConfirm = false }) {
-                    Text(stringResource(R.string.cancel))
+                    Text(stringResource(R.string.cancel), color = c.textSecondary)
                 }
             },
         )
     }
 }
 
-// ── 未开始 ──────────────────────────────────────────────────────────────
+// ── 未开始（瑞士工业仪表准备页）────────────────────────────────────────────
 
 @Composable
 internal fun IdleContent(
@@ -316,7 +367,9 @@ internal fun IdleContent(
     onNavigate: () -> Unit,
     activeRouteName: String? = null,
     activeRouteDistanceM: Double = 0.0,
+    imperial: Boolean = false,
     onOpenActiveRoute: (() -> Unit)? = null,
+    onClearActiveRoute: (() -> Unit)? = null,
     onRequestPermission: () -> Unit = {},
     onOpenLocationSettings: () -> Unit = {},
     onRetryLocation: () -> Unit = {},
@@ -327,127 +380,452 @@ internal fun IdleContent(
     interruptedRideSummary: String? = null,
     onContinueInterrupted: () -> Unit = {},
     onFinishInterrupted: () -> Unit = {},
+    sensors: BleSensorState = BleSensorState(),
+    nightMode: Boolean = false,
+    onToggleNightMode: () -> Unit = {},
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            Text(
-                text = "导航",
-                color = TextSecondary,
-                fontSize = 15.sp,
-                modifier = Modifier.clickable(onClick = onNavigate).padding(12.dp),
-            )
-            Text(
-                text = "路线",
-                color = TextSecondary,
-                fontSize = 15.sp,
-                modifier = Modifier.clickable(onClick = onRoutes).padding(12.dp),
-            )
-            Text(
-                text = stringResource(R.string.history),
-                color = TextSecondary,
-                fontSize = 15.sp,
-                modifier = Modifier.clickable(onClick = onHistory).padding(12.dp),
-            )
-            Text(
-                text = stringResource(R.string.settings),
-                color = TextSecondary,
-                fontSize = 15.sp,
-                modifier = Modifier.clickable(onClick = onSettings).padding(12.dp),
+    val c = BikeTheme.colors
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(c.bg)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 顶部瑞士仪表标题栏 + 昼夜一键切换 + GPS 状态胶囊
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "CYCLE INSTRUMENT",
+                        color = c.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.8.sp,
+                    )
+                    Text(
+                        text = "自行车码表",
+                        color = c.textPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+                // 一键日/夜模式切换
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.surface)
+                        .border(1.5.dp, c.borderSubtle, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleNightMode),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (nightMode) {
+                        BikeIcons.Sun(color = c.accent, size = 19.dp)
+                    } else {
+                        BikeIcons.Moon(color = c.textPrimary, size = 19.dp)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                GpsStatusPill(
+                    gps = gps,
+                    coarseOnly = coarseOnly,
+                    onClick = when (gps.state) {
+                        GpsUiState.NO_PERMISSION -> onRequestPermission
+                        GpsUiState.LOCATION_DISABLED -> onOpenLocationSettings
+                        else -> onRetryLocation
+                    },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+                    .background(c.borderStrong),
             )
         }
 
+        // 中央核心仪表准备卡片
         Column(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(c.surface)
+                .border(1.5.dp, c.borderSubtle, RoundedCornerShape(16.dp))
+                .padding(horizontal = 16.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                text = "码表",
-                color = TextPrimary,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Light,
-                letterSpacing = 10.sp,
+                text = "READY TO RIDE",
+                color = c.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.6.sp,
             )
-            Spacer(Modifier.height(28.dp))
-            GpsIndicator(
+            Spacer(Modifier.height(4.dp))
+            GpsDetailStatus(
                 gps = gps,
+                coarseOnly = coarseOnly,
                 onRequestPermission = onRequestPermission,
                 onOpenLocationSettings = onOpenLocationSettings,
                 onRetryLocation = onRetryLocation,
-                coarseOnly = coarseOnly,
             )
-            Spacer(Modifier.height(48.dp))
+
+            Spacer(Modifier.height(16.dp))
+
+            // 三格实测遥测条：卫星数 / 定位精度 / 蓝牙传感器
+            TelemetryReadinessBar(gps = gps, sensors = sensors)
+
+            Spacer(Modifier.height(20.dp))
+
             if (checkingRecovery) {
-                Text("正在检查上次骑行…", color = TextSecondary)
+                Text("正在检查上次骑行…", color = c.textSecondary, fontSize = 15.sp)
             } else if (interruptedRideSummary != null) {
                 Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.surfaceSubtle)
+                        .border(1.5.dp, c.warning, RoundedCornerShape(14.dp))
+                        .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("上次骑行中断", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                    Text(interruptedRideSummary, style = LabelStyle, textAlign = TextAlign.Center)
-                    Button(onClick = onContinueInterrupted) { Text("继续上次骑行") }
-                    TextButton(onClick = onFinishInterrupted) { Text("结束并保存") }
+                    Text(
+                        text = "上次骑行中断",
+                        color = c.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = interruptedRideSummary,
+                        style = LabelStyle,
+                        color = c.textSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(
+                        onClick = onContinueInterrupted,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.accent,
+                            contentColor = c.onAccent,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Text("继续上次骑行", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = onFinishInterrupted) {
+                        Text("结束并保存", color = c.textSecondary, fontWeight = FontWeight.SemiBold)
+                    }
                 }
-            } else Box(
-                modifier = Modifier
-                    .size(200.dp)
-                    .clip(CircleShape)
-                    .background(Accent.copy(alpha = 0.10f))
-                    .border(2.dp, Accent, CircleShape)
-                    .clickable(onClick = onStart),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.start_ride),
-                    color = Accent,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            if (activeRouteName != null && interruptedRideSummary == null) {
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = "跟随路线：$activeRouteName · ${Formatters.distance(activeRouteDistanceM)} km",
-                    style = LabelStyle,
-                    color = Amber,
-                    textAlign = TextAlign.Center,
+            } else {
+                // 大号国际安全橙「开始骑行」主触发栏（104dp 高，戴手套一拍即走）
+                Row(
                     modifier = Modifier
-                        .clickable(enabled = onOpenActiveRoute != null) {
-                            onOpenActiveRoute?.invoke()
-                        }
-                        .padding(8.dp),
-                )
-            }
-            if (lastRideSummary != null && interruptedRideSummary == null) {
-                Spacer(Modifier.height(if (activeRouteName != null) 8.dp else 20.dp))
-                Text(
-                    text = "上次骑行：$lastRideSummary",
-                    style = LabelStyle,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .clickable(enabled = onOpenLastRide != null) {
-                            onOpenLastRide?.invoke()
-                        }
-                        .padding(8.dp),
-                )
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.accent)
+                        .clickable(onClick = onStart)
+                        .padding(horizontal = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.start_ride),
+                            color = c.onAccent,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.5.sp,
+                        )
+                        Text(
+                            text = "自动锁屏防误触 · 纯本地记录",
+                            color = c.onAccent.copy(alpha = 0.86f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(c.onAccent.copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BikeIcons.Play(color = c.onAccent, size = 26.dp)
+                    }
+                }
             }
         }
 
+        // 跟随路线卡片
+        if (activeRouteName != null && interruptedRideSummary == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.surface)
+                    .border(1.5.dp, c.borderSubtle, RoundedCornerShape(12.dp))
+                    .clickable(enabled = onOpenActiveRoute != null) { onOpenActiveRoute?.invoke() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ACTIVE ROUTE · 跟随路线",
+                        color = c.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = activeRouteName,
+                        color = c.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${Formatters.distance(activeRouteDistanceM, imperial)} ${Formatters.distanceUnit(imperial)}",
+                        color = c.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                if (onClearActiveRoute != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(c.surfaceMuted)
+                            .border(1.dp, c.borderSubtle, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onClearActiveRoute)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "取消",
+                            color = c.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(c.primaryActionBg)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "预览",
+                        color = c.primaryActionText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        // 上次骑行摘要卡片
+        if (lastRideSummary != null && interruptedRideSummary == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.surface)
+                    .border(1.5.dp, c.borderSubtle, RoundedCornerShape(12.dp))
+                    .clickable(enabled = onOpenLastRide != null) { onOpenLastRide?.invoke() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "LAST RIDE · 上次骑行",
+                        color = c.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = lastRideSummary,
+                        color = c.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BikeIcons.ChevronRight(color = c.textPrimary, size = 18.dp)
+            }
+        }
+
+        // 底部四键硬件导航栏（导航 / 路线 / 历史 / 设置，一键直达）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IdleNavButton(
+                label = "导航",
+                onClick = onNavigate,
+                modifier = Modifier.weight(1f),
+            ) { color -> BikeIcons.Navigate(color = color, size = 19.dp) }
+            IdleNavButton(
+                label = "路线",
+                onClick = onRoutes,
+                modifier = Modifier.weight(1f),
+            ) { color -> BikeIcons.Route(color = color, size = 19.dp) }
+            IdleNavButton(
+                label = stringResource(R.string.history),
+                onClick = onHistory,
+                modifier = Modifier.weight(1f),
+            ) { color -> BikeIcons.History(color = color, size = 19.dp) }
+            IdleNavButton(
+                label = stringResource(R.string.settings),
+                onClick = onSettings,
+                modifier = Modifier.weight(1f),
+            ) { color -> BikeIcons.Settings(color = color, size = 19.dp) }
+        }
+    }
+}
+
+@Composable
+private fun GpsStatusPill(
+    gps: GpsStatus,
+    coarseOnly: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = BikeTheme.colors
+    val tint = when (gps.state) {
+        GpsUiState.FIXED -> c.success
+        GpsUiState.NO_PERMISSION, GpsUiState.LOCATION_DISABLED -> c.danger
+        GpsUiState.STALE, GpsUiState.COARSE -> c.warning
+        else -> c.textSecondary
+    }
+    val text = if (gps.state == GpsUiState.NO_PERMISSION && coarseOnly) "需精确位置" else gps.label
+    Row(
+        modifier = Modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(c.surface)
+            .border(1.5.dp, if (gps.state == GpsUiState.FIXED) c.borderSubtle else tint, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        GpsBars(gps, activeColor = tint)
         Text(
-            text = "打开即骑 · 数据只存在这台手机上",
-            style = LabelStyle,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-            textAlign = TextAlign.Center,
+            text = text,
+            color = tint,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
         )
     }
 }
 
-// ── 骑行中 ──────────────────────────────────────────────────────────────
+@Composable
+private fun TelemetryReadinessBar(gps: GpsStatus, sensors: BleSensorState) {
+    val c = BikeTheme.colors
+    val satText = if (gps.usedInFix > 0) "${gps.usedInFix} 颗" else if (gps.satellites > 0) "${gps.satellites} 可见" else "—"
+    val accText = if (gps.bestAccuracyM > 0f) String.format(Locale.US, "±%.0f m", gps.bestAccuracyM) else "—"
+    val bleText = when {
+        sensors.connected -> sensors.connectedName?.take(6) ?: "已连接"
+        sensors.scanning -> "扫描中"
+        else -> "未连接"
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(vertical = 10.dp),
+        ) {
+            TelemetryMiniCell(label = "定位卫星", value = satText, modifier = Modifier.weight(1f))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
+            TelemetryMiniCell(label = "定位精度", value = accText, modifier = Modifier.weight(1f))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
+            TelemetryMiniCell(
+                label = "蓝牙外设",
+                value = bleText,
+                valueColor = if (sensors.connected) c.info else c.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+    }
+}
+
+@Composable
+private fun TelemetryMiniCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+) {
+    val c = BikeTheme.colors
+    Column(
+        modifier = modifier.padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = label, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = value,
+            color = if (valueColor == androidx.compose.ui.graphics.Color.Unspecified) c.textPrimary else valueColor,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun IdleNavButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable (androidx.compose.ui.graphics.Color) -> Unit,
+) {
+    val c = BikeTheme.colors
+    Column(
+        modifier = modifier
+            .height(58.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.surface)
+            .border(1.5.dp, c.borderSubtle, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        icon(c.textPrimary)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = c.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+// ── 骑行中（瑞士 1px 精密表盘）─────────────────────────────────────────────
 
 @Composable
 internal fun RidingContent(
@@ -460,66 +838,146 @@ internal fun RidingContent(
     onLap: () -> Unit,
     onStop: () -> Unit,
     onGpsAction: () -> Unit = {},
+    onLock: () -> Unit = {},
+    nightMode: Boolean = false,
+    onToggleNightMode: () -> Unit = {},
+    batteryPercent: Int? = null,
+    wallClock: String? = null,
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            StatusRow(state = state, onGpsAction = onGpsAction)
-            // 定位出问题时必须醒目地写在最上面，别让用户骑完才发现没记到轨迹
+    val c = BikeTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val pagerState = rememberPagerState(pageCount = { 4 })
+    val scope = rememberCoroutineScope()
+
+    // 新计圈 3.5 秒醒目横幅反馈（按钮/自动计圈/音量键均会触发）
+    var seenLapCount by remember { mutableIntStateOf(state.laps.size) }
+    var lapBanner by remember { mutableStateOf<com.augists.bikecomputer.core.model.LapRecord?>(null) }
+    LaunchedEffect(state.laps.size) {
+        if (state.laps.size > seenLapCount) {
+            lapBanner = state.laps.lastOrNull()
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            seenLapCount = state.laps.size
+            delay(3500L)
+            lapBanner = null
+        } else {
+            seenLapCount = state.laps.size
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(c.bg)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StatusRow(
+                state = state,
+                onGpsAction = onGpsAction,
+                nightMode = nightMode,
+                onToggleNightMode = onToggleNightMode,
+                onLock = onLock,
+            )
+
+            // 手机电量低于 20% 时弹出提醒
+            if (batteryPercent != null && batteryPercent in 1..20) {
+                WarningBanner(
+                    text = "手机电量仅剩 $batteryPercent%，建议调低亮度或关闭屏幕常亮",
+                    color = c.warning,
+                )
+            }
+
             GpsHints.ridingWarning(state.gps)?.let { warning ->
-                Spacer(Modifier.height(6.dp))
                 WarningBanner(
                     text = warning,
                     onClick = onGpsAction,
-                    actionLabel = if (state.gps.state == GpsUiState.LOCATION_DISABLED) {
-                        "去开启"
-                    } else {
-                        "重试"
-                    },
+                    actionLabel = if (state.gps.state == GpsUiState.LOCATION_DISABLED) "去开启" else "重试",
                 )
             }
+
+            lapBanner?.let { lap ->
+                LapCompletedBanner(lap = lap, imperial = imperial)
+            }
+
             state.routeProgress?.let { progress ->
                 if (progress.nextManeuver != null) {
-                    TurnStrip(progress = progress)
-                    Spacer(Modifier.height(6.dp))
+                    TurnStrip(
+                        progress = progress,
+                        routeName = state.routeName,
+                        imperial = imperial,
+                    )
                 }
             }
-            val pagerState = rememberPagerState(pageCount = { 4 })
+
             HorizontalPager(
                 state = pagerState,
+                // 在地图页把全部滑动手势交给地图（拖动/缩放路线），通过底部分段页签一键切换页面
+                userScrollEnabled = pagerState.currentPage != 1,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { page ->
                 when (page) {
-                    0 -> MainPage(state.snapshot, imperial, state.sensors)
-                    1 -> MapPage(state = state)
+                    0 -> MainPage(
+                        snapshot = state.snapshot,
+                        imperial = imperial,
+                        sensors = state.sensors,
+                        paused = state.phase == RidePhase.PAUSED,
+                        wallClock = wallClock,
+                    )
+                    1 -> MapPage(state = state, imperial = imperial)
                     2 -> DetailPage(state.snapshot, imperial)
                     else -> RoutePage(state = state, imperial = imperial)
                 }
             }
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                PageDots(count = 4, current = pagerState.currentPage)
-            }
+
+            SegmentedPageTabs(
+                labels = listOf("表盘", "地图", "详情", "路线"),
+                current = pagerState.currentPage,
+                onSelect = { target ->
+                    scope.launch { pagerState.animateScrollToPage(target) }
+                },
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 20.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(bottom = 4.dp)
+                    .alpha(if (locked) 0.36f else 1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (state.phase == RidePhase.PAUSED) {
-                    RoundButton(
+                    HardwareActionButton(
                         label = stringResource(R.string.resume),
                         onClick = onResume,
-                        background = Accent,
-                        contentColor = Color(0xFF00121A),
+                        background = c.accent,
+                        contentColor = c.onAccent,
+                        borderColor = c.accent,
+                        icon = { color -> BikeIcons.Play(color = color, size = 18.dp) },
+                        modifier = Modifier.weight(1.25f),
                     )
                 } else {
-                    RoundButton(label = stringResource(R.string.pause), onClick = onPause)
+                    HardwareActionButton(
+                        label = stringResource(R.string.pause),
+                        onClick = onPause,
+                        icon = { color -> BikeIcons.Pause(color = color, size = 16.dp) },
+                        modifier = Modifier.weight(1.25f),
+                    )
                 }
-                RoundButton(label = stringResource(R.string.lap), onClick = onLap)
-                DangerButton(label = stringResource(R.string.stop), onClick = onStop)
+                HardwareActionButton(
+                    label = stringResource(R.string.lap),
+                    onClick = onLap,
+                    icon = { color -> BikeIcons.Flag(color = color, size = 16.dp) },
+                    modifier = Modifier.weight(1f),
+                )
+                HardwareActionButton(
+                    label = stringResource(R.string.stop),
+                    onClick = onStop,
+                    background = c.dangerSoft,
+                    contentColor = c.danger,
+                    borderColor = c.danger,
+                    icon = { color -> BikeIcons.Stop(color = color, size = 14.dp) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
@@ -530,117 +988,527 @@ internal fun RidingContent(
 }
 
 @Composable
-private fun StatusRow(state: UiRideState, onGpsAction: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GpsBars(state.gps)
-        Spacer(Modifier.size(8.dp))
-        val phaseText = when (state.phase) {
-            RidePhase.RECORDING -> "记录中"
-            RidePhase.PAUSED -> "已暂停"
-            RidePhase.ACQUIRING -> "定位中"
-            else -> ""
-        }
-        Text(
-            text = phaseText,
-            style = LabelStyle,
-            color = if (state.phase == RidePhase.PAUSED) Amber else TextSecondary,
-        )
-        // 骑行途中也要能看到定位出了问题：没信号/定位被关掉时给一句可点的提示，
-        // 否则用户只看到 0 格信号和"记录中"，不知道这趟其实没在定位。
-        if (state.gps.state != GpsUiState.FIXED && state.gps.state != GpsUiState.NO_PERMISSION) {
-            Spacer(Modifier.size(10.dp))
-            Text(
-                text = state.gps.label,
-                style = LabelStyle,
-                color = if (state.gps.state == GpsUiState.LOCATION_DISABLED) Danger else Amber,
+private fun StatusRow(
+    state: UiRideState,
+    onGpsAction: () -> Unit,
+    nightMode: Boolean,
+    onToggleNightMode: () -> Unit,
+    onLock: () -> Unit,
+) {
+    val c = BikeTheme.colors
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GpsBars(state.gps)
+            Spacer(Modifier.width(8.dp))
+            val phaseText = when (state.phase) {
+                RidePhase.RECORDING -> "记录中"
+                RidePhase.PAUSED -> "已暂停"
+                RidePhase.ACQUIRING -> "定位中"
+                else -> ""
+            }
+            val badgeBg = if (state.phase == RidePhase.PAUSED) c.warning else c.bannerBg
+            val badgeFg = if (state.phase == RidePhase.PAUSED) c.onAccent else c.bannerText
+            Row(
                 modifier = Modifier
-                    .clickable(onClick = onGpsAction)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-        if (state.snapshot.lapCount > 1) {
-            Spacer(Modifier.size(10.dp))
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeBg)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (state.phase == RidePhase.PAUSED) badgeFg else c.accent),
+                )
+                Text(
+                    text = phaseText,
+                    color = badgeFg,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            if (state.gps.state != GpsUiState.FIXED && state.gps.state != GpsUiState.NO_PERMISSION) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = state.gps.label,
+                    style = LabelStyle,
+                    color = if (state.gps.state == GpsUiState.LOCATION_DISABLED) c.danger else c.warning,
+                    modifier = Modifier
+                        .clickable(onClick = onGpsAction)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+
+            if (state.snapshot.lapCount > 1) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "第 ${state.snapshot.lapCount} 圈",
+                    color = c.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // 解锁态下可随时切昼夜或手动重新上锁
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onToggleNightMode)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (nightMode) {
+                    BikeIcons.Sun(color = c.accent, size = 15.dp)
+                } else {
+                    BikeIcons.Moon(color = c.textSecondary, size = 15.dp)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onLock)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BikeIcons.Lock(color = c.textSecondary, size = 14.dp)
+            }
+            Spacer(Modifier.width(4.dp))
             Text(
-                text = "第 ${state.snapshot.lapCount} 圈",
-                style = LabelStyle,
-                color = Amber,
+                text = Formatters.duration(state.snapshot.elapsedMs),
+                color = c.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
             )
         }
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = Formatters.duration(state.snapshot.elapsedMs),
-            style = LabelStyle,
-            color = TextSecondary,
-        )
+        Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.borderStrong))
     }
 }
 
+/**
+ * 第一页：瑞士 1px 精密表盘。
+ * 顶部大速度 + 速度区段条，下方 2×2 硬朗分割网格（距离 / 时间 / 均速 / 爬升），
+ * 连了蓝牙传感器时自动在底部平滑拼接心率/踏频条。
+ */
 @Composable
 private fun MainPage(
     snapshot: RideSnapshot,
     imperial: Boolean,
     sensors: BleSensorState = BleSensorState(),
+    paused: Boolean = false,
+    wallClock: String? = null,
 ) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    val outerBorder = if (paused) c.warning else c.borderStrong
+    val outerBorderWidth = if (paused) 2.5.dp else 1.5.dp
+
     Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(shape)
+            .background(c.surface)
+            .border(outerBorderWidth, outerBorder, shape),
     ) {
-        Text(text = stringResource(R.string.speed), style = LabelStyle, letterSpacing = 3.sp)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = Formatters.speed(snapshot.speedMps, imperial),
-                style = HudNumber,
-            )
-            Text(
-                text = Formatters.speedUnit(imperial),
-                style = LabelStyle,
-                modifier = Modifier.padding(start = 8.dp, bottom = 20.dp),
-            )
-        }
-        Spacer(Modifier.height(36.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+        // 顶部 Hero 速度区块
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            MetricCell(
-                label = stringResource(R.string.distance),
-                value = Formatters.distance(snapshot.distanceM, imperial),
-                unit = Formatters.distanceUnit(imperial),
-            )
-            MetricCell(
-                label = stringResource(R.string.duration),
-                value = Formatters.duration(snapshot.elapsedMs),
-            )
-            MetricCell(
-                label = stringResource(R.string.avg_speed),
-                value = Formatters.speed(snapshot.avgMovingSpeedMps, imperial),
-                unit = Formatters.speedUnit(imperial),
-            )
-        }
-        // 连了传感器才显示心率/踏频，没连就不占地方
-        if (sensors.heartRateBpm != null || sensors.cadenceRpm != null) {
-            Spacer(Modifier.height(20.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "实时速度 · SPEED",
+                        color = c.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
+                    )
+                    if (paused) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(c.warning)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "已暂停",
+                                color = c.onAccent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = buildString {
+                        if (!wallClock.isNullOrBlank()) append("$wallClock · ")
+                        append("MAX ${Formatters.speed(snapshot.maxSpeedMps, imperial)}")
+                    },
+                    color = c.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                AutoFitText(
+                    text = Formatters.speed(snapshot.speedMps, imperial),
+                    style = HudNumber,
+                    color = c.textPrimary,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(c.accent)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = Formatters.speedUnit(imperial).uppercase(Locale.US),
+                            color = c.onAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                    SpeedZoneBars(speedMps = snapshot.speedMps)
+                }
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.borderStrong))
+
+        // 第一行：骑行距离 | 移动时间
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                MetricCell(
+                    label = stringResource(R.string.distance),
+                    value = Formatters.distance(snapshot.distanceM, imperial),
+                    unit = Formatters.distanceUnit(imperial),
+                )
+            }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                MetricCell(
+                    label = stringResource(R.string.duration),
+                    value = Formatters.duration(snapshot.elapsedMs),
+                )
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+
+        // 第二行：移动均速 | 累计爬升
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                MetricCell(
+                    label = stringResource(R.string.avg_speed),
+                    value = Formatters.speed(snapshot.avgMovingSpeedMps, imperial),
+                    unit = Formatters.speedUnit(imperial),
+                )
+            }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                MetricCell(
+                    label = stringResource(R.string.ascent),
+                    value = Formatters.elevation(snapshot.ascentM, imperial),
+                    unit = Formatters.elevationUnit(imperial),
+                )
+            }
+        }
+
+        // 连了 BLE 传感器时底部自动出现精密传感器条
+        if (sensors.heartRateBpm != null || sensors.cadenceRpm != null) {
+            Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.borderStrong))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .background(c.surfaceSubtle),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (sensors.heartRateBpm != null) {
-                    MetricCell(
-                        label = "心率",
-                        value = sensors.heartRateBpm.toString(),
-                        unit = "bpm",
-                        valueColor = Danger,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            BikeIcons.Heart(color = c.danger, size = 14.dp)
+                            Text("心率", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = sensors.heartRateBpm.toString(),
+                                style = HudNumberSmall,
+                                color = c.danger,
+                            )
+                            Text(
+                                text = " bpm",
+                                color = c.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                    }
+                }
+                if (sensors.heartRateBpm != null && sensors.cadenceRpm != null) {
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
                 }
                 if (sensors.cadenceRpm != null) {
-                    MetricCell(
-                        label = "踏频",
-                        value = sensors.cadenceRpm.toString(),
-                        unit = "rpm",
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("踏频", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = sensors.cadenceRpm.toString(),
+                                style = HudNumberSmall,
+                                color = c.info,
+                            )
+                            Text(
+                                text = " rpm",
+                                color = c.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 第三页：完整 6 格精密数据表（2×3 网格，大字号、零拥挤）。 */
+@Composable
+private fun DetailPage(snapshot: RideSnapshot, imperial: Boolean) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    val elevUnit = Formatters.elevationUnit(imperial)
+    val speedUnit = Formatters.speedUnit(imperial)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(shape)
+            .background(c.surface)
+            .border(1.5.dp, c.borderStrong, shape),
+    ) {
+        DetailGridRow(
+            leftLabel = stringResource(R.string.descent),
+            leftValue = Formatters.elevation(snapshot.descentM, imperial),
+            leftUnit = elevUnit,
+            rightLabel = stringResource(R.string.grade),
+            rightValue = Formatters.grade(snapshot.gradePercent),
+            rightUnit = "%",
+            modifier = Modifier.weight(1f),
+        )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+        DetailGridRow(
+            leftLabel = stringResource(R.string.altitude),
+            leftValue = Formatters.elevation(snapshot.altitudeM, imperial),
+            leftUnit = elevUnit,
+            rightLabel = stringResource(R.string.max_speed),
+            rightValue = Formatters.speed(snapshot.maxSpeedMps, imperial),
+            rightUnit = speedUnit,
+            modifier = Modifier.weight(1f),
+        )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+        DetailGridRow(
+            leftLabel = stringResource(R.string.calories),
+            leftValue = Formatters.calories(snapshot.caloriesKcal),
+            leftUnit = "kcal",
+            rightLabel = stringResource(R.string.moving_time),
+            rightValue = Formatters.duration(snapshot.movingMs),
+            rightUnit = "",
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun DetailGridRow(
+    leftLabel: String,
+    leftValue: String,
+    leftUnit: String,
+    rightLabel: String,
+    rightValue: String,
+    rightUnit: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = BikeTheme.colors
+    Row(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            MetricCell(label = leftLabel, value = leftValue, unit = leftUnit)
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            MetricCell(label = rightLabel, value = rightValue, unit = rightUnit)
+        }
+    }
+}
+
+// ── 锁屏防误触 ──────────────────────────────────────────────────────────
+
+@Composable
+private fun LockOverlay(onUnlock: () -> Unit) {
+    val c = BikeTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    var hint by remember { mutableStateOf(false) }
+    var holdProgress by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    hint = true
+                    var unlocked = false
+                    val progressJob = scope.launch {
+                        val totalMs = 850L
+                        val stepMs = 25L
+                        var elapsed = 0L
+                        while (elapsed < totalMs) {
+                            delay(stepMs)
+                            elapsed += stepMs
+                            holdProgress = (elapsed.toFloat() / totalMs).coerceIn(0f, 1f)
+                        }
+                        unlocked = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onUnlock()
+                    }
+                    waitForUpOrCancellation()
+                    progressJob.cancel()
+                    if (!unlocked) {
+                        holdProgress = 0f
+                    }
+                }
+            },
+    ) {
+        // 停靠在底部按钮区正上方，绝不遮挡顶栏计时器或中央速度表盘
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.bannerBg)
+                .border(1.5.dp, c.accent, RoundedCornerShape(14.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BikeIcons.Lock(color = c.accent, size = 16.dp)
+                Text(
+                    text = when {
+                        holdProgress > 0.05f -> "按住不要松手，正在解锁…"
+                        hint -> "继续长按屏幕任意处解锁"
+                        else -> "已锁定 · 长按任意处解锁"
+                    },
+                    color = c.bannerText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (holdProgress > 0f) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(c.bannerText.copy(alpha = 0.22f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(holdProgress)
+                            .fillMaxHeight()
+                            .background(c.accent),
                     )
                 }
             }
@@ -648,145 +1516,61 @@ private fun MainPage(
     }
 }
 
-@Composable
-private fun DetailPage(snapshot: RideSnapshot, imperial: Boolean) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            MetricCell(
-                label = stringResource(R.string.ascent),
-                value = Formatters.elevation(snapshot.ascentM, imperial),
-                unit = Formatters.elevationUnit(imperial),
-                modifier = Modifier.weight(1f),
-            )
-            MetricCell(
-                label = stringResource(R.string.grade),
-                value = Formatters.grade(snapshot.gradePercent),
-                unit = "%",
-                modifier = Modifier.weight(1f),
-            )
-            MetricCell(
-                label = stringResource(R.string.altitude),
-                value = Formatters.elevation(snapshot.altitudeM, imperial),
-                unit = Formatters.elevationUnit(imperial),
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Spacer(Modifier.height(40.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            MetricCell(
-                label = stringResource(R.string.max_speed),
-                value = Formatters.speed(snapshot.maxSpeedMps, imperial),
-                unit = Formatters.speedUnit(imperial),
-                modifier = Modifier.weight(1f),
-            )
-            MetricCell(
-                label = stringResource(R.string.calories),
-                value = Formatters.calories(snapshot.caloriesKcal),
-                unit = "kcal",
-                modifier = Modifier.weight(1f),
-            )
-            MetricCell(
-                label = stringResource(R.string.moving_time),
-                value = Formatters.duration(snapshot.movingMs),
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-// ── 锁屏 ────────────────────────────────────────────────────────────────
-
-@Composable
-private fun LockOverlay(onUnlock: () -> Unit) {
-    var hint by remember { mutableStateOf(false) }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { hint = true },
-                    onLongPress = { onUnlock() },
-                )
-            },
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 4.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceElevated.copy(alpha = 0.9f))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Text(
-                text = if (hint) "继续长按解锁" else "已锁定 · 长按解锁",
-                style = LabelStyle,
-                color = TextSecondary,
-            )
-        }
-    }
-}
-
-/**
- * 连续这么久收不到任何卫星信号，就不再显示"正在搜星"，改为明确的排障提示。
- */
 private const val NO_SIGNAL_HINT_MS = 60_000L
 
-/**
- * 定位状态指示：信号格 + 一句能看懂的话。
- *
- * 关键是每种状态都要给出"下一步该做什么"——
- * 没权限去开权限，定位没开去开定位，搜星中提示去室外。
- */
 @Composable
-private fun GpsIndicator(
+private fun GpsDetailStatus(
     gps: GpsStatus,
+    coarseOnly: Boolean,
     onRequestPermission: () -> Unit,
     onOpenLocationSettings: () -> Unit,
     onRetryLocation: () -> Unit,
-    coarseOnly: Boolean = false,
 ) {
+    val c = BikeTheme.colors
     val color = when (gps.state) {
-        GpsUiState.FIXED -> Accent
-        GpsUiState.NO_PERMISSION, GpsUiState.LOCATION_DISABLED -> Danger
-        GpsUiState.STALE -> Amber
-        else -> TextSecondary
+        GpsUiState.FIXED -> c.textPrimary
+        GpsUiState.NO_PERMISSION, GpsUiState.LOCATION_DISABLED -> c.danger
+        GpsUiState.STALE, GpsUiState.COARSE -> c.warning
+        else -> c.textPrimary
     }
-
-    // 只给了"大致位置"时，需要说清楚要的是"精确位置"，否则用户不知道去哪改
-    val title = if (gps.state == GpsUiState.NO_PERMISSION && coarseOnly) {
-        "需要精确位置"
-    } else {
-        gps.label
+    val headline = when {
+        gps.state == GpsUiState.NO_PERMISSION && coarseOnly -> "需要精确位置"
+        gps.state == GpsUiState.FIXED -> "定位已就绪，随时出发"
+        else -> gps.label
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GpsBars(gps)
-            Spacer(Modifier.size(8.dp))
-            Text(text = title, style = LabelStyle, color = color)
-        }
+        Text(
+            text = headline,
+            color = color,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center,
+        )
 
-        // 每种状态都要给出可点的下一步，不能只显示一句话让用户干等
         val action: Pair<String, () -> Unit>? = when (gps.state) {
             GpsUiState.NO_PERMISSION -> "去开启权限" to onRequestPermission
             GpsUiState.LOCATION_DISABLED -> "去开启定位" to onOpenLocationSettings
-            GpsUiState.SEARCHING, GpsUiState.STALE, GpsUiState.COARSE ->
-                "重新定位" to onRetryLocation
+            GpsUiState.SEARCHING, GpsUiState.STALE, GpsUiState.COARSE -> "重新定位" to onRetryLocation
             GpsUiState.FIXED -> null
         }
         if (action != null) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = action.first,
-                color = Accent,
-                fontSize = 13.sp,
+            Box(
                 modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(c.accentSoft)
+                    .border(1.dp, c.accent, RoundedCornerShape(8.dp))
                     .clickable(onClick = action.second)
-                    .padding(8.dp),
-            )
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = action.first,
+                    color = c.accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
 
         when (gps.state) {
@@ -794,22 +1578,22 @@ private fun GpsIndicator(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "现在只允许了\"大致位置\"，到系统设置 → 权限 → 位置 里改成\"精确位置\"",
-                    style = LabelStyle.copy(fontSize = 11.sp),
-                    color = Danger.copy(alpha = 0.8f),
+                    color = c.danger,
+                    fontSize = 12.sp,
                     textAlign = TextAlign.Center,
+                    lineHeight = 17.sp,
                 )
             }
 
             GpsUiState.SEARCHING -> {
                 Spacer(Modifier.height(8.dp))
-                // 连续一分钟一颗星都收不到，就不能再说"正在搜星"了——
-                // 这时候要么位置不对，要么这台机器根本收不到信号。
                 if (gps.noSignalForMs >= NO_SIGNAL_HINT_MS) {
                     Text(
                         text = "已经 ${gps.noSignalForMs / 1000} 秒没有收到任何卫星信号（信号强度 " +
                             "${"%.0f".format(gps.bestCn0DbHz)} dB-Hz）",
-                        style = LabelStyle.copy(fontSize = 11.sp),
-                        color = Danger.copy(alpha = 0.9f),
+                        color = c.danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(4.dp))
@@ -817,14 +1601,14 @@ private fun GpsIndicator(
                         text = "① 到室外空旷处再试（室内/车内基本收不到）\n" +
                             "② 取下金属保护壳或支架\n" +
                             "③ 室外仍这样，说明这台手机的 GPS 天线可能有问题",
-                        style = LabelStyle.copy(fontSize = 11.sp),
-                        color = TextSecondary.copy(alpha = 0.8f),
+                        color = c.textSecondary,
+                        fontSize = 11.sp,
                         textAlign = TextAlign.Center,
+                        lineHeight = 16.sp,
                     )
                 } else {
                     Text(
                         text = when {
-                            // 能看到卫星但信号极弱：说明基本收不到，多半是室内/严重遮挡
                             gps.satellites > 0 && gps.bestCn0DbHz > 0f && gps.bestCn0DbHz < 20f ->
                                 "已看到 ${gps.satellites} 颗卫星但信号很弱（最强 ${"%.0f".format(gps.bestCn0DbHz)}），去室外空旷处"
                             gps.satellites > 0 ->
@@ -832,8 +1616,8 @@ private fun GpsIndicator(
                             else ->
                                 "正在搜星，去室外空旷处更快"
                         },
-                        style = LabelStyle.copy(fontSize = 11.sp),
-                        color = TextSecondary.copy(alpha = 0.7f),
+                        color = c.textSecondary,
+                        fontSize = 12.sp,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -843,8 +1627,9 @@ private fun GpsIndicator(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "定位超过 20 秒没有更新（隧道/遮挡），点上方重新定位",
-                    style = LabelStyle.copy(fontSize = 11.sp),
-                    color = Amber.copy(alpha = 0.8f),
+                    color = c.warning,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
                 )
             }
 
@@ -853,13 +1638,101 @@ private fun GpsIndicator(
                 Text(
                     text = "已用基站/Wi-Fi 给出大致位置（精度约 ${"%.0f".format(gps.bestAccuracyM)} 米），" +
                         "GPS 还在搜星；等显示\"GPS 已就绪\"再开始记录轨迹",
-                    style = LabelStyle.copy(fontSize = 11.sp),
-                    color = Amber.copy(alpha = 0.8f),
+                    color = c.warning,
+                    fontSize = 12.sp,
                     textAlign = TextAlign.Center,
+                    lineHeight = 17.sp,
                 )
             }
 
             else -> Unit
         }
     }
+}
+
+/** 新计圈完成时的 3.5 秒瑞士风高对比提示横幅。 */
+@Composable
+private fun LapCompletedBanner(
+    lap: com.augists.bikecomputer.core.model.LapRecord,
+    imperial: Boolean,
+) {
+    val c = BikeTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.bannerBg)
+            .border(1.5.dp, c.accent, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BikeIcons.Flag(color = c.accent, size = 16.dp)
+            Text(
+                text = "第 ${lap.index} 圈完成",
+                color = c.bannerText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        Text(
+            text = "${Formatters.distance(lap.distanceM, imperial)} ${Formatters.distanceUnit(imperial)} · " +
+                "${Formatters.duration(lap.durationMs)} · " +
+                "${Formatters.speed(lap.avgSpeedMps, imperial)} ${Formatters.speedUnit(imperial)}",
+            color = c.bannerSubText,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+/** 实时监听手机电量百分比，用于骑行中低电提醒（<20%）。 */
+@Composable
+private fun rememberBatteryPercent(): Int? {
+    val context = LocalContext.current
+    var percent by remember { mutableStateOf<Int?>(null) }
+
+    DisposableEffect(context) {
+        fun extract(intent: Intent?): Int? {
+            if (intent == null) return null
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level < 0 || scale <= 0) return null
+            return (level * 100 / scale).coerceIn(0, 100)
+        }
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                percent = extract(intent)
+            }
+        }
+        val sticky = runCatching {
+            context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        percent = extract(sticky)
+
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+    return percent
+}
+
+/** 实时当前壁钟（HH:mm），方便骑行途中随时判断离天黑还有多久。 */
+@Composable
+private fun rememberWallClock(): String {
+    val fmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    var text by remember { mutableStateOf(LocalTime.now().format(fmt)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            text = LocalTime.now().format(fmt)
+            delay(15_000L)
+        }
+    }
+    return text
 }

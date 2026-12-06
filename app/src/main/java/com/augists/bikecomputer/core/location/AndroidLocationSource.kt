@@ -62,6 +62,19 @@ class AndroidLocationSource(private val context: Context) {
     private var lastGnssLogMs = 0L
     /** 连续 0 信号的起点，用于判断"这里根本收不到信号" */
     private var zeroSignalSinceMs = 0L
+    /** GPS 采样间隔：标准 1000ms，省电模式 2000ms */
+    @Volatile
+    private var updateIntervalMs: Long = INTERVAL_NORMAL_MS
+
+    fun setPowerSaveMode(enabled: Boolean) {
+        val target = if (enabled) INTERVAL_POWER_SAVE_MS else INTERVAL_NORMAL_MS
+        if (updateIntervalMs == target) return
+        updateIntervalMs = target
+        if (running && activeProviders.isNotEmpty()) {
+            log("切换 GPS 采样间隔至 ${target}ms")
+            register()
+        }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -136,7 +149,11 @@ class AndroidLocationSource(private val context: Context) {
                 lastGnssLogMs = now
                 val detail = (0 until minOf(4, gnss.satelliteCount)).joinToString(" ") { i ->
                     val cn0 = runCatching { gnss.getCn0DbHz(i) }.getOrDefault(0f)
-                    val baseband = runCatching { gnss.getBasebandCn0DbHz(i) }.getOrDefault(0f)
+                    val baseband = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        runCatching { gnss.getBasebandCn0DbHz(i) }.getOrDefault(0f)
+                    } else {
+                        0f
+                    }
                     "[${constellationName(gnss.getConstellationType(i))}${gnss.getSvid(i)} " +
                         "c/n0=${"%.1f".format(cn0)} baseband=${"%.1f".format(baseband)} " +
                         "仰角=${"%.0f".format(gnss.getElevationDegrees(i))} " +
@@ -307,7 +324,7 @@ class AndroidLocationSource(private val context: Context) {
             runCatching {
                 locationManager.requestLocationUpdates(
                     provider,
-                    1000L,
+                    updateIntervalMs,
                     0f,
                     listener,
                     Looper.getMainLooper(),
@@ -397,6 +414,8 @@ class AndroidLocationSource(private val context: Context) {
 
         const val WATCHDOG_INTERVAL_MS = 3_000L
         const val GNSS_LOG_INTERVAL_MS = 15_000L
+        const val INTERVAL_NORMAL_MS = 1_000L
+        const val INTERVAL_POWER_SAVE_MS = 2_000L
         /** 精度好于这个值才算"真定位"，否则只能算粗略位置 */
         const val COARSE_ACCURACY_M = 60f
     }

@@ -7,6 +7,8 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class TrackThumbnailPoint(val lat: Double, val lon: Double, val startsSegment: Boolean)
+
 @Dao
 interface RideDao {
 
@@ -41,6 +43,22 @@ interface RideDao {
 
     @Query("SELECT * FROM track_points WHERE rideId = :id ORDER BY seq ASC")
     suspend fun getPoints(id: String): List<TrackPointEntity>
+
+    @Query(
+        """
+        SELECT p.lat, p.lon, p.startsSegment
+        FROM track_points p
+        CROSS JOIN (
+            SELECT MIN(seq) AS firstSeq, MAX(seq) AS lastSeq FROM track_points WHERE rideId = :id
+        ) bounds
+        WHERE p.rideId = :id AND (
+            p.seq = bounds.lastSeq OR p.startsSegment = 1 OR
+            (p.seq - bounds.firstSeq) % MAX(1, (bounds.lastSeq - bounds.firstSeq + 46) / 47) = 0
+        )
+        ORDER BY p.seq
+        """,
+    )
+    suspend fun getTrackThumbnail(id: String): List<TrackThumbnailPoint>
 
     @Query("SELECT * FROM track_points WHERE rideId = :id ORDER BY seq ASC")
     fun observePoints(id: String): Flow<List<TrackPointEntity>>

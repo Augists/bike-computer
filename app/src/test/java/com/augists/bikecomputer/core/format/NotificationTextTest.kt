@@ -76,4 +76,11 @@ class NotificationTextTest {
         assertEquals("正在骑行（信号中断）", NotificationText.title(RidePhase.RECORDING, stale))
         assertTrue(NotificationText.text(snapshot, stale).contains("轨迹可能缺失"))
     }
+
+    @Test
+    fun `英制单位下通知栏使用 mph 与 mi`() {
+        val text = NotificationText.text(snapshot, fixed(), imperial = true)
+        assertTrue("应包含 mph：$text", text.contains("mph"))
+        assertTrue("应包含 mi：$text", text.contains(" mi "))
+    }
 }

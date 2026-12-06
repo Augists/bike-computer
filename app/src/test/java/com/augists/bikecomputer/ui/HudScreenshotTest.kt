@@ -39,9 +39,13 @@ class HudScreenshotTest {
 
     private val outDir = File("build/screenshots").apply { mkdirs() }
 
-    private fun render(name: String, content: @Composable () -> Unit) {
+    private fun render(
+        name: String,
+        nightMode: Boolean = false,
+        content: @Composable () -> Unit,
+    ) {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { BikeComputerTheme { content() } }
+        activity.setContent { BikeComputerTheme(nightMode = nightMode) { content() } }
 
         val mainLooper = shadowOf(Looper.getMainLooper())
         repeat(3) { mainLooper.idle() }
@@ -360,6 +364,65 @@ class HudScreenshotTest {
         }
         render("05-track.png") {
             com.augists.bikecomputer.ui.history.TrackPreviewCard(points = points)
+        }
+    }
+
+    @Test
+    fun idleNight() {
+        render("14-idle-night.png", nightMode = true) {
+            IdleContent(
+                gps = gpsReady,
+                onStart = {},
+                onHistory = {},
+                onSettings = {},
+                onRoutes = {},
+                onNavigate = {},
+                activeRouteName = "奥森北园大环线",
+                activeRouteDistanceM = 10_500.0,
+                lastRideSummary = "11月09日 · 24.80 km · 56:18",
+                nightMode = true,
+            )
+        }
+    }
+
+    @Test
+    fun recordingNight() {
+        render("15-recording-night.png", nightMode = true) {
+            RidingContent(
+                state = UiRideState(
+                    phase = RidePhase.RECORDING,
+                    snapshot = runningSnapshot,
+                    gps = gpsReady,
+                    sensors = com.augists.bikecomputer.core.ble.BleSensorState(
+                        connectedAddress = "00:11:22:33:44:55",
+                        connectedName = "Apple Watch",
+                        heartRateBpm = 148,
+                        cadenceRpm = 86,
+                    ),
+                    routeName = "奥森环线",
+                    routeProgress = com.augists.bikecomputer.core.route.RouteProgress(
+                        distanceAlongM = 1_000.0,
+                        remainingM = 4_200.0,
+                        remainingAscentM = 50.0,
+                        offRouteM = 4.0,
+                        fraction = 0.33,
+                        nextManeuver = com.augists.bikecomputer.core.route.Maneuver(
+                            distanceFromStartM = 1_150.0,
+                            direction = com.augists.bikecomputer.core.route.TurnDirection.RIGHT,
+                            turnAngleDeg = 88.0,
+                        ),
+                        distanceToNextM = 150.0,
+                    ),
+                ),
+                imperial = false,
+                locked = false,
+                onUnlock = {},
+                onPause = {},
+                onResume = {},
+                onLap = {},
+                onStop = {},
+                nightMode = true,
+            )
         }
     }
 }

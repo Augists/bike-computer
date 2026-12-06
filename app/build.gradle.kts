@@ -5,23 +5,36 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-// 从 local.properties 读天地图 key：这个文件不进版本库，密钥不会被提交
-val tiandituTk: String = rootProject.file("local.properties")
+// 从 local.properties 或环境变量读配置：local.properties 不进版本库，密钥不会被提交
+val localProps: Map<String, String> = rootProject.file("local.properties")
     .takeIf { it.exists() }
     ?.readLines()
-    ?.firstOrNull { it.trim().startsWith("tianditu.tk=") }
-    ?.substringAfter("=")
-    ?.trim()
-    ?: ""
+    ?.mapNotNull { line ->
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#") || !trimmed.contains("=")) null
+        else trimmed.substringBefore("=").trim() to trimmed.substringAfter("=").trim()
+    }
+    ?.toMap()
+    ?: emptyMap()
 
-// 高德 Web 服务 key：目的地搜索与骑行路径规划用
-val amapWebKey: String = rootProject.file("local.properties")
-    .takeIf { it.exists() }
-    ?.readLines()
-    ?.firstOrNull { it.trim().startsWith("amap.web.key=") }
-    ?.substringAfter("=")
-    ?.trim()
-    ?: ""
+fun secretProp(propKey: String, envKey: String = ""): String =
+    localProps[propKey]?.takeIf { it.isNotEmpty() }
+        ?: envKey.takeIf { it.isNotEmpty() }?.let { System.getenv(it)?.trim() }?.takeIf { it.isNotEmpty() }
+        ?: ""
+
+val tiandituTk: String = secretProp("tianditu.tk", "TIANDITU_TK")
+val amapWebKey: String = secretProp("amap.web.key", "AMAP_WEB_KEY")
+
+val releaseStorePath: String = secretProp("release.storeFile", "BIKE_KEYSTORE_PATH")
+val releaseStorePassword: String = secretProp("release.storePassword", "BIKE_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String = secretProp("release.keyAlias", "BIKE_KEY_ALIAS")
+val releaseKeyPassword: String = secretProp("release.keyPassword", "BIKE_KEY_PASSWORD")
+val hasReleaseSigning: Boolean =
+    releaseStorePath.isNotBlank() &&
+        rootProject.file(releaseStorePath).exists() &&
+        releaseStorePassword.isNotBlank() &&
+        releaseKeyAlias.isNotBlank() &&
+        releaseKeyPassword.isNotBlank()
 
 android {
     namespace = "com.augists.bikecomputer"
@@ -31,8 +44,8 @@ android {
         applicationId = "com.augists.bikecomputer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh", "en")
         buildConfigField("String", "TIANDITU_TK", "\"$tiandituTk\"")
@@ -43,9 +56,26 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

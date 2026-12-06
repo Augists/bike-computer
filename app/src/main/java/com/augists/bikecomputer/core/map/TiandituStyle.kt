@@ -5,17 +5,38 @@ package com.augists.bikecomputer.core.map
  *
  * MapLibre 自渲染 + 天地图标准 WMTS 栅格瓦片：
  * vec_w 是底图，cva_w 是中文注记层，两层叠加才有文字标注。
- *
- * 不用天地图自家 Android SDK 的原因：那套是闭源的，
- * 渲染、交互、离线都不可控；标准瓦片协议则完全自由。
+ * 夜间模式下通过栅格亮度压低与降饱和，避免夜骑看图时强白底刺眼。
  */
 object TiandituStyle {
 
     private const val HOST = "t0.tianditu.gov.cn"
 
-    fun build(tk: String): String {
+    fun build(tk: String, nightMode: Boolean = false): String {
         val vec = tileUrl("vec_w", "vec", tk)
         val cva = tileUrl("cva_w", "cva", tk)
+        val bgColor = if (nightMode) "#0E1216" else "#eef1f3"
+        val vecPaint = if (nightMode) {
+            """
+              "paint": {
+                "raster-brightness-min": 0.0,
+                "raster-brightness-max": 0.46,
+                "raster-saturation": -0.45,
+                "raster-contrast": 0.14
+              }
+            """.trimIndent()
+        } else {
+            """"paint": {}"""
+        }
+        val cvaPaint = if (nightMode) {
+            """
+              "paint": {
+                "raster-brightness-max": 0.72,
+                "raster-saturation": -0.30
+              }
+            """.trimIndent()
+        } else {
+            """"paint": {}"""
+        }
         return """
         {
           "version": 8,
@@ -36,9 +57,9 @@ object TiandituStyle {
             }
           },
           "layers": [
-            { "id": "bg", "type": "background", "paint": { "background-color": "#eef1f3" } },
-            { "id": "tdt_vec", "type": "raster", "source": "tdt_vec" },
-            { "id": "tdt_cva", "type": "raster", "source": "tdt_cva" }
+            { "id": "bg", "type": "background", "paint": { "background-color": "$bgColor" } },
+            { "id": "tdt_vec", "type": "raster", "source": "tdt_vec", $vecPaint },
+            { "id": "tdt_cva", "type": "raster", "source": "tdt_cva", $cvaPaint }
           ]
         }
         """.trimIndent()

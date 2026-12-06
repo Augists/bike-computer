@@ -1,6 +1,7 @@
 package com.augists.bikecomputer.ui.history
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,51 +14,51 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.augists.bikecomputer.core.data.TrackPointEntity
 import com.augists.bikecomputer.core.format.SensorStats
 import com.augists.bikecomputer.ui.record.MetricCell
-import com.augists.bikecomputer.ui.theme.Danger
-import com.augists.bikecomputer.ui.theme.SurfaceDark
-import com.augists.bikecomputer.ui.theme.TextSecondary
+import com.augists.bikecomputer.ui.theme.BikeTheme
+import com.augists.bikecomputer.ui.theme.HudNumberSmall
 
-/**
- * 传感器统计卡片：本次骑行的平均/最高心率、平均/最高踏频。
- *
- * 没连传感器就整块不显示，不占地方。
- */
+/** 传感器统计卡片：本次骑行的平均/最高心率、平均/最高踏频。 */
 @Composable
 internal fun SensorStatsCard(points: List<TrackPointEntity>) {
     val summary = SensorStats.summarize(points)
     if (!summary.hasHeartRate && !summary.hasCadence) return
 
-    Spacer(Modifier.height(12.dp))
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceDark)
-            .padding(horizontal = 12.dp, vertical = 14.dp),
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, c.borderSubtle, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text(text = "传感器数据", color = TextSecondary, fontSize = 12.sp)
+        Text(text = "传感器数据", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             if (summary.hasHeartRate) {
                 MetricCell(
                     label = "平均心率",
                     value = "${summary.avgHeartRate}",
                     unit = "bpm",
-                    valueColor = Danger,
+                    valueStyle = HudNumberSmall.copy(fontSize = 24.sp),
+                    valueColor = c.danger,
                 )
                 MetricCell(
                     label = "最高心率",
                     value = "${summary.maxHeartRate}",
                     unit = "bpm",
-                    valueColor = Danger,
+                    valueStyle = HudNumberSmall.copy(fontSize = 24.sp),
+                    valueColor = c.danger,
                 )
             }
             if (summary.hasCadence) {
@@ -65,11 +66,15 @@ internal fun SensorStatsCard(points: List<TrackPointEntity>) {
                     label = "平均踏频",
                     value = "${summary.avgCadence}",
                     unit = "rpm",
+                    valueStyle = HudNumberSmall.copy(fontSize = 24.sp),
+                    valueColor = c.info,
                 )
                 MetricCell(
                     label = "最高踏频",
                     value = "${summary.maxCadence}",
                     unit = "rpm",
+                    valueStyle = HudNumberSmall.copy(fontSize = 24.sp),
+                    valueColor = c.info,
                 )
             }
         }

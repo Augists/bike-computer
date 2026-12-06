@@ -26,9 +26,9 @@ object NotificationText {
         }
     }
 
-    fun text(snapshot: RideSnapshot, gps: GpsStatus): String {
-        val base = "${Formatters.speed(snapshot.speedMps)} km/h · " +
-            "${Formatters.distance(snapshot.distanceM)} km · " +
+    fun text(snapshot: RideSnapshot, gps: GpsStatus, imperial: Boolean = false): String {
+        val base = "${Formatters.speed(snapshot.speedMps, imperial)} ${Formatters.speedUnit(imperial)} · " +
+            "${Formatters.distance(snapshot.distanceM, imperial)} ${Formatters.distanceUnit(imperial)} · " +
             Formatters.duration(snapshot.elapsedMs)
         val suffix = when (gps.state) {
             GpsUiState.FIXED -> ""

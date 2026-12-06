@@ -11,16 +11,13 @@ import java.io.File
 object GpxExport {
 
     fun buildFile(context: Context, ride: RideEntity, points: List<TrackPointEntity>): File {
-        val dir = File(context.cacheDir, "exports")
-        if (!dir.exists()) dir.mkdirs()
         val rawName = ride.name.ifEmpty { "ride_${ride.startedAtMs}" }
-        val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
-        val file = File(dir, "$safeName.gpx")
+        val file = newExportFile(context, rawName, ".gpx")
         file.writeText(GpxWriter.build(ride, points, rawName))
         return file
     }
 
-    fun share(context: Context, file: File) {
+    fun share(context: Context, file: File): Result<Unit> = runCatching {
         val authority = "${context.packageName}.fileprovider"
         val uri = FileProvider.getUriForFile(context, authority, file)
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -31,5 +28,25 @@ object GpxExport {
         context.startActivity(
             Intent.createChooser(intent, "导出 GPX").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
+    }
+
+    internal fun pruneOldFiles(dir: File, keepLatest: Int) {
+        runCatching {
+            val files = dir.listFiles()?.filter { it.isFile } ?: return
+            if (files.size <= keepLatest) return
+            files.sortedByDescending { it.lastModified() }
+                .drop(keepLatest)
+                .forEach { it.delete() }
+        }
+    }
+
+    internal fun newExportFile(context: Context, name: String, suffix: String): File {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        pruneOldFiles(dir, keepLatest = 8)
+        val prefix = name.replace(Regex("[\\\\/:*?\"<>|\\s\\p{Cntrl}]+"), "_")
+            .take(48)
+            .trimStart('.')
+            .ifBlank { "ride" }
+        return File.createTempFile("ride-$prefix-", suffix, dir)
     }
 }

@@ -178,6 +178,13 @@ class RecordingController private constructor(private val app: Context) {
         scope.launch {
             sensors.state.collect { sensor -> _state.update { it.copy(sensors = sensor) } }
         }
+        // 实时同步设置变更（语音播报、省电采样间隔），骑行中调整无需重启
+        scope.launch {
+            settingsRepository.settings.collect { settings ->
+                voiceCuesEnabled = settings.voiceCues
+                locationSource.setPowerSaveMode(settings.powerSaveMode)
+            }
+        }
     }
 
     suspend fun start(continueInterrupted: Boolean = false) = sessionMutex.withLock {
@@ -408,6 +415,11 @@ class RecordingController private constructor(private val app: Context) {
 
     fun consumeRecordingError() {
         _state.update { it.copy(recordingError = null) }
+    }
+
+    /** 供前台服务在无法启动定位服务等外部异常时向 UI 上报可读提示。 */
+    fun reportExternalError(message: String) {
+        _state.update { it.copy(recordingError = message) }
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────

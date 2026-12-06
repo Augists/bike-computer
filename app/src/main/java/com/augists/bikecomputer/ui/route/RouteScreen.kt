@@ -9,16 +9,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,30 +44,31 @@ import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.RouteEntity
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.route.RouteImporter
+import com.augists.bikecomputer.ui.components.BikeIcons
 import com.augists.bikecomputer.ui.history.ScreenHeader
-import com.augists.bikecomputer.ui.theme.Accent
-import com.augists.bikecomputer.ui.theme.Danger
+import com.augists.bikecomputer.ui.record.EmptyStateCard
+import com.augists.bikecomputer.ui.theme.BikeTheme
 import com.augists.bikecomputer.ui.theme.LabelStyle
-import com.augists.bikecomputer.ui.theme.SurfaceDark
-import com.augists.bikecomputer.ui.theme.TextPrimary
-import com.augists.bikecomputer.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * 路线管理：导入 GPX、选择要跟随的路线。
- *
- * 一次只跟随一条路线，选中后骑行时表盘会多出"路线"页。
- */
+/** 路线管理：导入 GPX、选择要跟随的路线。 */
 @Composable
-fun RouteScreen(onBack: () -> Unit) {
+fun RouteScreen(
+    imperial: Boolean = false,
+    onBack: () -> Unit,
+    onPreviewRoute: (String) -> Unit = {},
+) {
+    val c = BikeTheme.colors
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
     val scope = rememberCoroutineScope()
-    val routes by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = emptyList())
+    val routesState by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = null)
+    val routes = routesState.orEmpty()
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<RouteEntity?>(null) }
 
     val importer = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -78,120 +84,238 @@ fun RouteScreen(onBack: () -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(title = "路线", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+        ScreenHeader(title = "路线管理", onBack = onBack)
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Box(
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Accent.copy(alpha = 0.12f))
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (busy) c.surfaceMuted else c.accent)
                     .clickable(enabled = !busy) {
                         importer.launch(
                             arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*"),
                         )
-                    }
-                    .padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center,
+                    },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = c.accent,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     text = if (busy) "正在导入…" else "导入 GPX 路线",
-                    color = Accent,
+                    color = if (busy) c.textSecondary else c.onAccent,
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.ExtraBold,
                 )
             }
 
             message?.let { text ->
                 Spacer(Modifier.height(10.dp))
-                Text(text = text, style = LabelStyle, color = TextSecondary)
+                Text(text = text, style = LabelStyle, color = c.textSecondary)
             }
-
-            Spacer(Modifier.height(16.dp))
         }
 
-        if (routes.isEmpty()) {
+        if (routesState == null) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = c.accent)
+            }
+        } else if (routes.isEmpty()) {
             Box(
-                modifier = Modifier.fillMaxSize().padding(32.dp),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "还没有路线\n从 Strava、骑行论坛下载 GPX 文件后导入",
-                    color = TextSecondary,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 22.sp,
+                EmptyStateCard(
+                    title = "还没有路线",
+                    subtitle = "从 Strava 或骑行论坛下载 GPX 文件后导入，\n选中即可开启路线跟随与语音转向",
+                    icon = { color -> BikeIcons.Route(color = color, size = 26.dp) },
                 )
             }
         } else {
             LazyColumn(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    start = 16.dp, end = 16.dp, bottom = 24.dp,
-                ),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(routes, key = { it.id }) { route ->
                     RouteRow(
                         route = route,
-                        onSelect = {
+                        imperial = imperial,
+                        onToggleSelect = {
                             scope.launch {
-                                dao.clearActiveRoute()
-                                dao.setActiveRoute(route.id)
+                                if (route.active) {
+                                    dao.clearActiveRoute()
+                                } else {
+                                    dao.clearActiveRoute()
+                                    dao.setActiveRoute(route.id)
+                                }
                             }
                         },
-                        onDelete = {
-                            scope.launch { dao.deleteRoute(route.id) }
-                        },
+                        onPreview = { onPreviewRoute(route.id) },
+                        onDelete = { deleteTarget = route },
                     )
                 }
             }
         }
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text("删除路线「${target.name}」？", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    if (target.active) {
+                        "该路线当前正处于跟随状态，删除后将同时取消跟随，且无法恢复。"
+                    } else {
+                        "删除后该路线数据无法恢复，如需再次使用可重新导入 GPX。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTarget = null
+                        scope.launch {
+                            withContext(Dispatchers.IO) { dao.deleteRoute(target.id) }
+                        }
+                    },
+                ) { Text("删除", color = c.danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("取消", color = c.textSecondary)
+                }
+            },
+        )
     }
 }
 
 @Composable
 private fun RouteRow(
     route: RouteEntity,
-    onSelect: () -> Unit,
+    imperial: Boolean,
+    onToggleSelect: () -> Unit,
+    onPreview: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Row(
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceDark)
+            .clip(shape)
+            .background(c.surface)
             .border(
-                width = if (route.active) 1.5.dp else 0.dp,
-                color = if (route.active) Accent else Color.Transparent,
-                shape = RoundedCornerShape(14.dp),
+                width = if (route.active) 2.dp else 1.dp,
+                color = if (route.active) c.accent else c.borderSubtle,
+                shape = shape,
             )
-            .clickable(onClick = onSelect)
+            .clickable(onClick = onToggleSelect)
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = route.name,
-                color = TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "${Formatters.distance(route.totalDistanceM)} km  ·  " +
-                    "爬升 ${Formatters.elevation(route.totalAscentM)} m" +
-                    if (route.active) "  ·  跟随中" else "",
-                color = if (route.active) Accent else TextSecondary,
-                fontSize = 13.sp,
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = route.name,
+                        color = c.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (route.active) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(c.accent)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "跟随中",
+                                color = c.onAccent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = "${Formatters.distance(route.totalDistanceM, imperial)} ${Formatters.distanceUnit(imperial)}  ·  " +
+                        "爬升 ${Formatters.elevation(route.totalAscentM, imperial)} ${Formatters.elevationUnit(imperial)}",
+                    color = c.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                )
+            }
         }
-        Text(
-            text = "删除",
-            color = Danger.copy(alpha = 0.8f),
-            fontSize = 13.sp,
-            modifier = Modifier.clickable(onClick = onDelete).padding(8.dp),
-        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (route.active) c.surfaceMuted else c.accentSoft)
+                    .border(1.dp, if (route.active) c.borderSubtle else c.accent, RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleSelect)
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (route.active) "取消跟随" else "设为跟随",
+                    color = if (route.active) c.textPrimary else c.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(c.surfaceMuted)
+                    .border(1.dp, c.borderSubtle, RoundedCornerShape(8.dp))
+                    .clickable(onClick = onPreview)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = "预览",
+                    color = c.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(c.dangerSoft)
+                    .clickable(onClick = onDelete)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = "删除",
+                    color = c.danger,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
     }
 }
-

@@ -1,13 +1,22 @@
 package com.augists.bikecomputer.ui
 
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -22,8 +31,8 @@ import com.augists.bikecomputer.ui.record.RecordScreen
 import com.augists.bikecomputer.ui.route.RouteScreen
 import com.augists.bikecomputer.ui.settings.SettingsScreen
 import com.augists.bikecomputer.ui.stats.StatsScreen
-import com.augists.bikecomputer.ui.theme.Bg
 import com.augists.bikecomputer.ui.theme.BikeComputerTheme
+import com.augists.bikecomputer.ui.theme.BikeTheme
 
 object Routes {
     const val RECORD = "record"
@@ -45,9 +54,32 @@ fun AppRoot() {
     val context = LocalContext.current
     val settingsRepository = remember(context) { SettingsRepository(context) }
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
-    BikeComputerTheme {
+    val view = LocalView.current
+
+    BikeComputerTheme(nightMode = settings.nightMode) {
+        val bgArgb = BikeTheme.colors.bg.toArgb()
+        SideEffect {
+            val activity = view.context as? ComponentActivity ?: return@SideEffect
+            val barStyle = if (settings.nightMode) {
+                SystemBarStyle.dark(bgArgb)
+            } else {
+                SystemBarStyle.light(bgArgb, bgArgb)
+            }
+            activity.enableEdgeToEdge(
+                statusBarStyle = barStyle,
+                navigationBarStyle = barStyle,
+            )
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            controller.isAppearanceLightStatusBars = !settings.nightMode
+            controller.isAppearanceLightNavigationBars = !settings.nightMode
+        }
         val navController = rememberNavController()
-        Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
+        val animatedBg by animateColorAsState(
+            targetValue = BikeTheme.colors.bg,
+            animationSpec = tween(durationMillis = 200),
+            label = "root_bg",
+        )
+        Surface(color = animatedBg, modifier = Modifier.fillMaxSize()) {
             NavHost(
                 navController = navController,
                 startDestination = Routes.RECORD,
@@ -84,7 +116,11 @@ fun AppRoot() {
                     SettingsScreen(onBack = { navController.popBackStack() })
                 }
                 composable(Routes.ROUTES) {
-                    RouteScreen(onBack = { navController.popBackStack() })
+                    RouteScreen(
+                        imperial = settings.imperialUnits,
+                        onBack = { navController.popBackStack() },
+                        onPreviewRoute = { id -> navController.navigate(Routes.routePreview(id)) },
+                    )
                 }
                 composable(Routes.STATS) {
                     StatsScreen(
@@ -94,6 +130,7 @@ fun AppRoot() {
                 }
                 composable(Routes.NAVIGATE) {
                     NavigateScreen(
+                        imperial = settings.imperialUnits,
                         onBack = { navController.popBackStack() },
                         onPlanned = { routeId ->
                             navController.navigate(Routes.routePreview(routeId))
@@ -103,6 +140,7 @@ fun AppRoot() {
                 composable(Routes.ROUTE_PREVIEW) { entry ->
                     RoutePreviewScreen(
                         routeId = entry.arguments?.getString("routeId").orEmpty(),
+                        imperial = settings.imperialUnits,
                         onBack = { navController.popBackStack() },
                         onStart = {
                             navController.popBackStack(Routes.RECORD, inclusive = false)

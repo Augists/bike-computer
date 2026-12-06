@@ -34,6 +34,7 @@ object BackupExporter {
         val timestamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
         val dir = File(context.cacheDir, "backup")
         if (!dir.exists()) dir.mkdirs()
+        GpxExport.pruneOldFiles(dir, keepLatest = 3)
         val zipFile = File(dir, "bikecomputer-$timestamp.zip")
 
         ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
@@ -75,7 +76,7 @@ object BackupExporter {
         return Result(zipFile, rides.size, totalPoints)
     }
 
-    fun share(context: Context, file: File) {
+    fun share(context: Context, file: File): kotlin.Result<Unit> = runCatching {
         val authority = "${context.packageName}.fileprovider"
         val uri = FileProvider.getUriForFile(context, authority, file)
         val intent = Intent(Intent.ACTION_SEND).apply {

@@ -1,6 +1,7 @@
 package com.augists.bikecomputer.ui.history
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,13 +13,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -30,11 +39,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -42,50 +57,106 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.augists.bikecomputer.R
 import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.R
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.LapEntity
+import com.augists.bikecomputer.core.data.RideEntity
 import com.augists.bikecomputer.core.data.TrackPointEntity
 import com.augists.bikecomputer.core.data.trackSegmentRanges
 import com.augists.bikecomputer.core.data.trackSegmentStarts
 import com.augists.bikecomputer.core.export.GpxExport
+import com.augists.bikecomputer.core.export.RidePosterExporter
+import com.augists.bikecomputer.core.export.TcxExport
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.map.TiandituStyle
 import com.augists.bikecomputer.core.model.GpsHints
+import com.augists.bikecomputer.ui.components.BikeIcons
 import com.augists.bikecomputer.ui.map.BaseMap
+import com.augists.bikecomputer.ui.map.MapControlStack
+import com.augists.bikecomputer.ui.map.rememberMapCameraController
 import com.augists.bikecomputer.ui.record.WarningBanner
-import com.augists.bikecomputer.ui.theme.Accent
-import com.augists.bikecomputer.ui.theme.Amber
+import com.augists.bikecomputer.ui.theme.BikeTheme
 import com.augists.bikecomputer.ui.theme.LabelStyle
-import com.augists.bikecomputer.ui.theme.Danger
-import com.augists.bikecomputer.ui.theme.SurfaceDark
-import com.augists.bikecomputer.ui.theme.TextPrimary
-import com.augists.bikecomputer.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.maplibre.android.geometry.LatLng
 
 @Composable
 fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
+    val c = BikeTheme.colors
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
     val scope = rememberCoroutineScope()
 
-    val ride by dao.observeRide(rideId).collectAsStateWithLifecycle(initialValue = null)
+    // 用 Pair(loaded, ride) 区分初始查询加载中与确实不存在，消除进入页面时的文字闪屏
+    val rideStateFlow = remember(rideId) { dao.observeRide(rideId).map { true to it } }
+    val rideState by rideStateFlow.collectAsStateWithLifecycle(initialValue = false to null)
+    val rideLoaded = rideState.first
+    val ride = rideState.second
     val loadedPoints by dao.observePoints(rideId).collectAsStateWithLifecycle(initialValue = null)
     val points = loadedPoints.orEmpty()
     val laps by dao.observeLaps(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var renameInput by remember { mutableStateOf("") }
+    var sharingPoster by remember { mutableStateOf(false) }
+    var exportingFile by remember { mutableStateOf(false) }
+    var actionFeedback by remember { mutableStateOf<String?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(title = ride?.name?.ifEmpty { "骑行详情" } ?: "骑行详情", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+        ScreenHeader(
+            title = ride?.name?.ifEmpty { "骑行详情" } ?: "骑行详情",
+            subtitle = ride?.let { Formatters.rideSubtitle(it.startedAtMs) },
+            onBack = onBack,
+            action = if (ride != null) {
+                {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.surface)
+                                .border(1.5.dp, c.borderSubtle, RoundedCornerShape(10.dp))
+                                .semantics { contentDescription = "重命名骑行" }
+                                .clickable(role = Role.Button) {
+                                    renameInput = ride?.name.orEmpty()
+                                    showRenameDialog = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BikeIcons.Edit(color = c.textPrimary, size = 17.dp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.surface)
+                                .border(1.5.dp, c.borderSubtle, RoundedCornerShape(10.dp))
+                                .semantics { contentDescription = "删除骑行" }
+                                .clickable(role = Role.Button) { showDeleteConfirm = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BikeIcons.Trash(color = c.danger, size = 17.dp)
+                        }
+                    }
+                }
+            } else null,
+        )
 
         val current = ride
+        if (!rideLoaded) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = c.accent)
+            }
+            return@Column
+        }
         if (current == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(text = "记录不存在", color = TextSecondary)
+                Text(text = "记录不存在", color = c.textSecondary)
             }
             return@Column
         }
@@ -94,29 +165,75 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = Formatters.rideSubtitle(current.startedAtMs),
-                style = LabelStyle,
-            )
-            Spacer(Modifier.height(16.dp))
+            // 顶部总里程瑞士仪表横卡
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.surface)
+                    .border(1.5.dp, c.borderStrong, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "TOTAL DISTANCE",
+                        color = c.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = Formatters.distance(current.distanceM, imperial),
+                            color = c.textPrimary,
+                            fontSize = 46.sp,
+                            lineHeight = 48.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                        )
+                        Text(
+                            text = " ${Formatters.distanceUnit(imperial)}",
+                            color = c.textSecondary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 7.dp),
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(text = "移动时间", color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = Formatters.duration(current.movingMs),
+                        color = c.textPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
 
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = Formatters.distance(current.distanceM, imperial),
-                    color = TextPrimary,
-                    fontSize = 56.sp,
-                    fontWeight = FontWeight.Light,
-                )
-                Text(
-                    text = Formatters.distanceUnit(imperial),
-                    style = LabelStyle,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 12.dp),
+            // 无轨迹提醒
+            loadedPoints?.let { GpsHints.finishedWarning(current.distanceM, it.size) }?.let { warning ->
+                WarningBanner(
+                    text = warning,
+                    color = c.warning,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Spacer(Modifier.height(20.dp))
 
+            // 轨迹预览与速度曲线
+            if (points.size > 1) {
+                RideTrackReview(rideId, points, imperial)
+            }
+
+            // 3×2 精密指标格
             StatsGrid(
                 movingMs = current.movingMs,
                 elapsedMs = current.elapsedMs,
@@ -129,65 +246,200 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
 
             SensorStatsCard(points)
 
-            Spacer(Modifier.height(20.dp))
-            // 没有轨迹点时必须解释清楚，否则用户只看到一堆 0，以为是 app 坏了
-            loadedPoints?.let { GpsHints.finishedWarning(current.distanceM, it.size) }?.let { warning ->
-                WarningBanner(
-                    text = warning,
-                    color = Amber,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(20.dp))
-            }
-
-            if (points.size > 1) {
-                RideTrackReview(rideId, points, imperial)
-                Spacer(Modifier.height(20.dp))
-            }
-
             if (laps.isNotEmpty()) {
                 LapList(laps, imperial)
-                Spacer(Modifier.height(20.dp))
             }
 
             if (loadedPoints != null) {
-                ExportButton(
-                    onExport = {
-                        scope.launch {
-                            val file = withContext(Dispatchers.IO) {
-                                GpxExport.buildFile(context, current, points)
+                actionFeedback?.let { feedback ->
+                    WarningBanner(
+                        text = feedback,
+                        color = c.danger,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PosterShareButton(
+                        busy = sharingPoster,
+                        modifier = Modifier.weight(1f),
+                        onShare = {
+                            if (sharingPoster || exportingFile) return@PosterShareButton
+                            sharingPoster = true
+                            actionFeedback = null
+                            scope.launch {
+                                val res = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        RidePosterExporter.buildPoster(
+                                            context = context,
+                                            ride = current,
+                                            points = points,
+                                            imperial = imperial,
+                                            nightMode = c.isNight,
+                                        )
+                                    }
+                                }.mapCatching { file ->
+                                    RidePosterExporter.share(context, file).getOrThrow()
+                                }
+                                sharingPoster = false
+                                res.onFailure {
+                                    actionFeedback = "生成或分享海报失败：${it.message ?: "请重试"}"
+                                }
                             }
-                            GpxExport.share(context, file)
-                        }
-                    },
-                )
+                        },
+                    )
+                    ExportButton(
+                        busy = exportingFile,
+                        modifier = Modifier.weight(1f),
+                        onExport = {
+                            if (sharingPoster || exportingFile) return@ExportButton
+                            actionFeedback = null
+                            showExportDialog = true
+                        },
+                    )
+                }
             }
-            // 没有轨迹点时导出的 GPX 只有统计信息，导入 Strava 后是空的，
-            // 先说清楚，免得用户以为是导出失败
             if (loadedPoints != null && points.isEmpty()) {
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "这条记录没有轨迹点，导出的 GPX 不包含路线",
-                    color = TextSecondary,
+                    text = "这条记录没有轨迹点，导出的 GPX / TCX 不包含路线轨迹",
+                    color = c.textSecondary,
                     fontSize = 12.sp,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
-            DeleteButton(onClick = { showDeleteConfirm = true })
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
 
+    if (showRenameDialog && ride != null) {
+        val current = ride!!
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text("重命名骑行", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = { renameInput = it },
+                    singleLine = true,
+                    placeholder = { Text(Formatters.rideTitle(current.startedAtMs), color = c.textSecondary) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = c.accent,
+                        unfocusedBorderColor = c.borderStrong,
+                        focusedTextColor = c.textPrimary,
+                        unfocusedTextColor = c.textPrimary,
+                        cursorColor = c.accent,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRenameDialog = false
+                        val trimmed = renameInput.trim()
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                dao.updateRide(current.copy(name = trimmed))
+                            }
+                        }
+                    },
+                ) { Text("保存", color = c.accent, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("取消", color = c.textSecondary)
+                }
+            },
+        )
+    }
+
+    if (showExportDialog && ride != null) {
+        val current = ride
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text("选择导出格式", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "两种格式均可直接导入 Strava / Garmin Connect / 行者等平台：",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                    ExportFormatOption(
+                        title = "GPX 1.1 轨迹",
+                        subtitle = "通用轨迹格式，含海拔、速度、心率与踏频扩展",
+                        onClick = {
+                            showExportDialog = false
+                            exportingFile = true
+                            actionFeedback = null
+                            scope.launch {
+                                val res = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        GpxExport.buildFile(context, current, points)
+                                    }
+                                }.mapCatching { file ->
+                                    GpxExport.share(context, file).getOrThrow()
+                                }
+                                exportingFile = false
+                                res.onFailure {
+                                    actionFeedback = "导出 GPX 失败：${it.message ?: "请重试"}"
+                                }
+                            }
+                        },
+                    )
+                    ExportFormatOption(
+                        title = "TCX 活动（含分段 Lap）",
+                        subtitle = "保留全部手动/自动计圈分段、热量、心率与踏频",
+                        onClick = {
+                            showExportDialog = false
+                            exportingFile = true
+                            actionFeedback = null
+                            scope.launch {
+                                val res = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        TcxExport.buildFile(context, current, points, laps)
+                                    }
+                                }.mapCatching { file ->
+                                    TcxExport.share(context, file).getOrThrow()
+                                }
+                                exportingFile = false
+                                res.onFailure {
+                                    actionFeedback = "导出 TCX 失败：${it.message ?: "请重试"}"
+                                }
+                            }
+                        },
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) {
+                    Text("取消", color = c.textSecondary)
+                }
+            },
+        )
+    }
+
     if (showDeleteConfirm) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("删除这条记录？") },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text("删除这条记录？", fontWeight = FontWeight.Bold) },
             text = { Text("轨迹点、分段和统计数据都会一起删除，无法恢复。") },
             confirmButton = {
-                androidx.compose.material3.TextButton(
+                TextButton(
                     onClick = {
                         showDeleteConfirm = false
                         scope.launch {
@@ -199,11 +451,11 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                             onBack()
                         }
                     },
-                ) { Text("删除", color = Danger) }
+                ) { Text("删除", color = c.danger, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("取消")
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("取消", color = c.textSecondary)
                 }
             },
         )
@@ -222,196 +474,423 @@ private fun StatsGrid(
 ) {
     val speedUnit = Formatters.speedUnit(imperial)
     val elevationUnit = Formatters.elevationUnit(imperial)
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatBox("移动时间", Formatters.duration(movingMs), Modifier.weight(1f))
-        StatBox("总时间", Formatters.duration(elapsedMs), Modifier.weight(1f))
-        StatBox("均速", "${Formatters.speed(avgSpeedMps, imperial)} $speedUnit", Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(10.dp))
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatBox("最大速度", "${Formatters.speed(maxSpeedMps, imperial)} $speedUnit", Modifier.weight(1f))
-        StatBox("爬升", "${Formatters.elevation(ascentM, imperial)} $elevationUnit", Modifier.weight(1f))
-        StatBox("消耗", "${Formatters.calories(caloriesKcal)} kcal", Modifier.weight(1f))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatBox("移动均速", Formatters.speed(avgSpeedMps, imperial), speedUnit, Modifier.weight(1f))
+            StatBox("最大速度", Formatters.speed(maxSpeedMps, imperial), speedUnit, Modifier.weight(1f))
+            StatBox("累计爬升", Formatters.elevation(ascentM, imperial), elevationUnit, Modifier.weight(1f))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatBox("移动时间", Formatters.duration(movingMs), "", Modifier.weight(1f))
+            StatBox("总用时", Formatters.duration(elapsedMs), "", Modifier.weight(1f))
+            StatBox("消耗热量", Formatters.calories(caloriesKcal), "kcal", Modifier.weight(1f))
+        }
     }
 }
 
 @Composable
-private fun StatBox(label: String, value: String, modifier: Modifier = Modifier) {
+private fun StatBox(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceDark)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, c.borderSubtle, shape)
+            .padding(horizontal = 11.dp, vertical = 10.dp),
     ) {
-        Text(text = label, style = LabelStyle, fontSize = 11.sp)
-        Spacer(Modifier.height(6.dp))
-        Text(text = value, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text(text = label, color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                color = c.textPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+            if (unit.isNotEmpty()) {
+                Text(
+                    text = " $unit",
+                    color = c.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, imperial: Boolean) {
+    val c = BikeTheme.colors
     val timeline = remember(points) { RideTimeline(points) }
-    var progress by rememberSaveable(rideId) { mutableStateOf(0f) }
+    var progress by rememberSaveable(rideId) { mutableFloatStateOf(0f) }
+    var showElevation by rememberSaveable(rideId) { mutableStateOf(false) }
     val selectedIndex = timeline.nearestPoint(progress)
     val selectedPoint = points[selectedIndex]
     val selectedTime = Formatters.duration(timeline.elapsedMs(selectedIndex))
     val selectedSpeed = "${Formatters.speed(selectedPoint.speedMps, imperial)} ${Formatters.speedUnit(imperial)}"
+    val selectedAlt = "${Formatters.elevation(selectedPoint.altitudeM, imperial)} ${Formatters.elevationUnit(imperial)}"
     val segmentStarts = remember(points) { points.trackSegmentStarts() }
 
     if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
-        BaseMap(
-            modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(14.dp)),
-            center = null,
-            zoom = 16.0,
-            track = remember(points) { points.map { it.lat to it.lon } },
-            trackSegmentStarts = segmentStarts,
-            interactive = false,
-            fitTrack = true,
-            position = LatLng(selectedPoint.lat, selectedPoint.lon),
-        )
+        val mapShape = RoundedCornerShape(14.dp)
+        val trackCoords = remember(points) { points.map { it.lat to it.lon } }
+        val camera = rememberMapCameraController()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp)
+                .clip(mapShape)
+                .border(1.5.dp, c.borderStrong, mapShape),
+        ) {
+            BaseMap(
+                modifier = Modifier.fillMaxSize(),
+                center = null,
+                zoom = 16.0,
+                track = trackCoords,
+                trackSegmentStarts = segmentStarts,
+                interactive = true,
+                followCenter = false,
+                fitTrack = true,
+                position = LatLng(selectedPoint.lat, selectedPoint.lon),
+                controller = camera,
+            )
+            MapControlStack(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp),
+                onZoomIn = { camera.zoomBy(1.2) },
+                onZoomOut = { camera.zoomBy(-1.2) },
+                showFitRoute = trackCoords.size >= 2,
+                onFitRoute = { camera.fitBounds(trackCoords) },
+            )
+        }
     } else {
         TrackPreviewCard(points = points, selectedPoint = selectedPoint)
     }
-    Spacer(Modifier.height(12.dp))
+
+    val chartShape = RoundedCornerShape(14.dp)
+    val peakLabel: String
+    val midLabel: String
+    if (showElevation) {
+        val minA = points.minOf { it.altitudeM }
+        val maxA = points.maxOf { it.altitudeM }.coerceAtLeast(minA + 1.0)
+        peakLabel = "${Formatters.elevation(maxA, imperial)} ${Formatters.elevationUnit(imperial)}"
+        midLabel = "${Formatters.elevation((minA + maxA) / 2.0, imperial)} ${Formatters.elevationUnit(imperial)}"
+    } else {
+        val maxS = points.maxOf { it.speedMps }.coerceAtLeast(1.0)
+        peakLabel = "${Formatters.speed(maxS, imperial)} ${Formatters.speedUnit(imperial)}"
+        midLabel = "${Formatters.speed(maxS * 0.5, imperial)} ${Formatters.speedUnit(imperial)}"
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceDark)
-            .padding(16.dp),
+            .clip(chartShape)
+            .background(c.surface)
+            .border(1.dp, c.borderSubtle, chartShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(text = "速度曲线", style = LabelStyle)
-            Text(text = "$selectedTime · $selectedSpeed", color = TextPrimary, fontSize = 13.sp)
-        }
-        Spacer(Modifier.height(12.dp))
-        val selection = rememberUpdatedState(selectedIndex)
-        Box(Modifier.fillMaxWidth().height(120.dp).drawWithCache {
-            val maxSpeed = points.maxOf { it.speedMps }.coerceAtLeast(1.0)
-            fun plot(index: Int) = Offset(
-                x = timeline.progressAt(index) * size.width,
-                y = size.height * (1f - 0.92f * (points[index].speedMps / maxSpeed).toFloat()),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 速度 / 海拔 切换胶囊
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(c.surfaceMuted)
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ChartTabChip(label = "速度", selected = !showElevation) { showElevation = false }
+                ChartTabChip(label = "海拔", selected = showElevation) { showElevation = true }
+            }
+            Text(
+                text = "$selectedTime · ${if (showElevation) selectedAlt else selectedSpeed}",
+                color = if (showElevation) c.info else c.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
             )
-            val path = Path()
-            for (range in trackSegmentRanges(points.size, segmentStarts)) {
-                val steps = (range.last - range.first).coerceAtMost(399)
-                val first = plot(range.first)
-                path.moveTo(first.x, first.y)
-                for (sample in 1..steps) {
-                    val index = range.first + (sample.toLong() * (range.last - range.first) / steps).toInt()
-                    val plotted = plot(index)
-                    path.lineTo(plotted.x, plotted.y)
+        }
+        Spacer(Modifier.height(10.dp))
+        val selection = rememberUpdatedState(selectedIndex)
+        val lineColor = if (showElevation) c.info else c.accent
+        val gridColor = c.borderSubtle
+        val axisColor = c.borderStrong
+        val dotColor = c.textPrimary
+
+        Box(Modifier.fillMaxWidth().height(114.dp)) {
+            Box(Modifier.fillMaxSize().drawWithCache {
+                val minVal = if (showElevation) points.minOf { it.altitudeM } else 0.0
+                val maxVal = if (showElevation) {
+                    points.maxOf { it.altitudeM }.coerceAtLeast(minVal + 1.0)
+                } else {
+                    points.maxOf { it.speedMps }.coerceAtLeast(1.0)
                 }
-            }
-            onDrawBehind {
-                drawLine(TextSecondary.copy(alpha = 0.3f), Offset(0f, size.height), Offset(size.width, size.height))
-                drawPath(path, Accent, style = Stroke(width = 2.dp.toPx()))
-                val cursor = plot(selection.value)
-                drawLine(TextSecondary, Offset(cursor.x, 0f), Offset(cursor.x, size.height))
-                drawCircle(TextPrimary, radius = 4.dp.toPx(), center = cursor)
-            }
-        })
+                val span = (maxVal - minVal).coerceAtLeast(1.0)
+                fun valueAt(i: Int) = if (showElevation) points[i].altitudeM else points[i].speedMps
+                fun plot(index: Int) = Offset(
+                    x = timeline.progressAt(index) * size.width,
+                    y = size.height * (1f - 0.88f * ((valueAt(index) - minVal) / span).toFloat().coerceIn(0f, 1f)),
+                )
+                val strokePath = Path()
+                val fillPaths = mutableListOf<Path>()
+                for (range in trackSegmentRanges(points.size, segmentStarts)) {
+                    val steps = (range.last - range.first).coerceAtMost(399)
+                    val first = plot(range.first)
+                    strokePath.moveTo(first.x, first.y)
+                    val area = Path().apply {
+                        moveTo(first.x, size.height)
+                        lineTo(first.x, first.y)
+                    }
+                    var lastX = first.x
+                    for (sample in 1..steps) {
+                        val index = range.first + (sample.toLong() * (range.last - range.first) / steps).toInt()
+                        val plotted = plot(index)
+                        strokePath.lineTo(plotted.x, plotted.y)
+                        area.lineTo(plotted.x, plotted.y)
+                        lastX = plotted.x
+                    }
+                    area.lineTo(lastX, size.height)
+                    area.close()
+                    fillPaths += area
+                }
+                val fillBrush = Brush.verticalGradient(
+                    colors = listOf(lineColor.copy(alpha = 0.28f), Color.Transparent),
+                    startY = 0f,
+                    endY = size.height,
+                )
+                val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                onDrawBehind {
+                    drawLine(gridColor, Offset(0f, size.height * 0.12f), Offset(size.width, size.height * 0.12f), 1.dp.toPx())
+                    drawLine(gridColor, Offset(0f, size.height * 0.56f), Offset(size.width, size.height * 0.56f), 1.dp.toPx())
+                    drawLine(axisColor, Offset(0f, size.height), Offset(size.width, size.height), 1.2.dp.toPx())
+                    fillPaths.forEach { drawPath(it, fillBrush) }
+                    drawPath(
+                        strokePath,
+                        lineColor,
+                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                    val cursor = plot(selection.value)
+                    drawLine(dotColor.copy(alpha = 0.7f), Offset(cursor.x, 0f), Offset(cursor.x, size.height), 1.2.dp.toPx(), pathEffect = dash)
+                    drawCircle(dotColor, radius = 4.5.dp.toPx(), center = cursor)
+                }
+            })
+            // 左上 / 左中纵轴参考刻度标签
+            Text(
+                text = peakLabel,
+                color = c.textSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(c.surface.copy(alpha = 0.85f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+            Text(
+                text = midLabel,
+                color = c.textSecondary.copy(alpha = 0.85f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(c.surface.copy(alpha = 0.80f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         Slider(
             value = progress,
             onValueChange = { progress = it },
+            colors = SliderDefaults.colors(
+                thumbColor = lineColor,
+                activeTrackColor = lineColor,
+                inactiveTrackColor = c.borderSubtle,
+            ),
             modifier = Modifier.fillMaxWidth().semantics {
                 contentDescription = "轨迹回看进度"
-                stateDescription = "$selectedTime，$selectedSpeed"
+                stateDescription = "$selectedTime，${if (showElevation) selectedAlt else selectedSpeed}"
             },
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("0:00", style = LabelStyle.copy(fontSize = 10.sp))
+            Text("0:00", color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 Formatters.duration(timeline.durationMs),
-                style = LabelStyle.copy(fontSize = 10.sp),
+                color = c.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
 }
 
 @Composable
+private fun ChartTabChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val c = BikeTheme.colors
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) c.surface else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = label,
+            color = if (selected) c.textPrimary else c.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
 private fun LapList(laps: List<LapEntity>, imperial: Boolean) {
+    val c = BikeTheme.colors
     val distanceUnit = Formatters.distanceUnit(imperial)
     val speedUnit = Formatters.speedUnit(imperial)
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceDark)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, c.borderSubtle, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text(text = "分段", style = LabelStyle)
-        Spacer(Modifier.height(8.dp))
-        laps.forEach { lap ->
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("分段", color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(0.9f))
+            Text("距离", color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+            Text("用时", color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(0.9f))
+            Text("均速", color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+        laps.forEachIndexed { idx, lap ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "第 ${lap.lapIndex} 圈",
-                    color = TextSecondary,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
+                    color = c.accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(0.9f),
                 )
                 Text(
                     text = "${Formatters.distance(lap.distanceM, imperial)} $distanceUnit",
-                    color = TextPrimary,
-                    fontSize = 14.sp,
+                    color = c.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = Formatters.duration(lap.durationMs),
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
+                    color = c.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.weight(0.9f),
                 )
                 Text(
                     text = "${Formatters.speed(lap.avgSpeedMps, imperial)} $speedUnit",
-                    color = TextSecondary,
+                    color = c.textSecondary,
                     fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
                 )
+            }
+            if (idx < laps.lastIndex) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle.copy(alpha = 0.5f)))
             }
         }
     }
 }
 
 @Composable
-private fun ExportButton(onExport: () -> Unit) {
-    Box(
+private fun ExportFormatOption(title: String, subtitle: String, onClick: () -> Unit) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Accent.copy(alpha = 0.12f))
-            .clickable(onClick = onExport)
-            .padding(vertical = 16.dp),
-        contentAlignment = Alignment.Center,
+            .clip(shape)
+            .background(c.surfaceSubtle)
+            .border(1.dp, c.borderSubtle, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
+        Text(text = title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.height(2.dp))
+        Text(text = subtitle, color = c.textSecondary, fontSize = 12.sp, lineHeight = 16.sp)
+    }
+}
+
+@Composable
+private fun PosterShareButton(busy: Boolean, onShare: () -> Unit, modifier: Modifier = Modifier) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .height(52.dp)
+            .clip(shape)
+            .background(if (busy) c.surfaceMuted else c.accent)
+            .clickable(enabled = !busy, onClick = onShare),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
+        } else {
+            BikeIcons.ShareImage(color = c.onAccent, size = 18.dp)
+        }
+        Spacer(Modifier.width(7.dp))
         Text(
-            text = stringResource(R.string.export_gpx),
-            color = Accent,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Medium,
+            text = if (busy) "生成中…" else stringResource(R.string.share_poster),
+            color = if (busy) c.textSecondary else c.onAccent,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold,
         )
     }
 }
 
 @Composable
-private fun DeleteButton(onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Danger.copy(alpha = 0.10f))
-            .clickable(onClick = onClick)
-            .padding(vertical = 16.dp),
-        contentAlignment = Alignment.Center,
+private fun ExportButton(busy: Boolean, onExport: () -> Unit, modifier: Modifier = Modifier) {
+    val c = BikeTheme.colors
+    Row(
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (busy) c.surfaceMuted else c.primaryActionBg)
+            .clickable(enabled = !busy, onClick = onExport),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
+        } else {
+            BikeIcons.Export(color = c.primaryActionText, size = 18.dp)
+        }
+        Spacer(Modifier.width(7.dp))
         Text(
-            text = "删除这条记录",
-            color = Danger,
+            text = if (busy) "导出中…" else stringResource(R.string.export_track),
+            color = if (busy) c.textSecondary else c.primaryActionText,
             fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold,
         )
     }
 }

@@ -28,6 +28,12 @@ data class AppSettings(
     /** 上次连接的传感器地址，方便自动重连 */
     val sensorAddress: String = "",
     val sensorName: String = "",
+    /** 夜间模式：深黑底 + 低刺激琥珀色，保留暗视力 */
+    val nightMode: Boolean = false,
+    /** 骑行中按机身音量键快速计圈（戴手套/锁屏时同样有效） */
+    val volumeKeyLap: Boolean = true,
+    /** 省电模式：允许息屏并降低 GPS 采样频率至 2 秒，适合长途续航 */
+    val powerSaveMode: Boolean = false,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -43,6 +49,9 @@ class SettingsRepository(private val context: Context) {
             wheelCircumferenceM = prefs[KEY_WHEEL_CIRC] ?: 2.096,
             sensorAddress = prefs[KEY_SENSOR_ADDRESS] ?: "",
             sensorName = prefs[KEY_SENSOR_NAME] ?: "",
+            nightMode = prefs[KEY_NIGHT_MODE] ?: false,
+            volumeKeyLap = prefs[KEY_VOLUME_KEY_LAP] ?: true,
+            powerSaveMode = prefs[KEY_POWER_SAVE] ?: false,
         )
     }
 
@@ -81,6 +90,18 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setNightMode(enabled: Boolean) {
+        context.settingsStore.edit { it[KEY_NIGHT_MODE] = enabled }
+    }
+
+    suspend fun setVolumeKeyLap(enabled: Boolean) {
+        context.settingsStore.edit { it[KEY_VOLUME_KEY_LAP] = enabled }
+    }
+
+    suspend fun setPowerSaveMode(enabled: Boolean) {
+        context.settingsStore.edit { it[KEY_POWER_SAVE] = enabled }
+    }
+
     private companion object {
         val KEY_WEIGHT = doublePreferencesKey("weight_kg")
         val KEY_AUTO_PAUSE = booleanPreferencesKey("auto_pause")
@@ -91,5 +112,8 @@ class SettingsRepository(private val context: Context) {
         val KEY_WHEEL_CIRC = doublePreferencesKey("wheel_circumference_m")
         val KEY_SENSOR_ADDRESS = stringPreferencesKey("sensor_address")
         val KEY_SENSOR_NAME = stringPreferencesKey("sensor_name")
+        val KEY_NIGHT_MODE = booleanPreferencesKey("night_mode")
+        val KEY_VOLUME_KEY_LAP = booleanPreferencesKey("volume_key_lap")
+        val KEY_POWER_SAVE = booleanPreferencesKey("power_save_mode")
     }
 }

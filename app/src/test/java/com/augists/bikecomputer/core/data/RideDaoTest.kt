@@ -88,6 +88,20 @@ class RideDaoTest {
     }
 
     @Test
+    fun `历史缩略图限制读取量并保留首末点和断点`() = runBlocking {
+        val points = (0..199).map { seq -> point("r1", seq).copy(startsSegment = seq == 81) }
+        dao.insertPoints(points)
+        dao.insertPoints(listOf(point("other", 200)))
+
+        val thumbnail = dao.getTrackThumbnail("r1")
+        assertTrue(thumbnail.size in 2..49)
+        assertEquals(points.first().lat, thumbnail.first().lat, 0.0)
+        assertEquals(points.last().lat, thumbnail.last().lat, 0.0)
+        assertEquals(points[81].lat, thumbnail.single { it.startsSegment }.lat, 0.0)
+        assertTrue(dao.getTrackThumbnail("missing").isEmpty())
+    }
+
+    @Test
     fun `未结束的骑行能被查出来`() = runBlocking {
         dao.upsertRide(ride("finished", 1_000L).copy(endedAtMs = 5_000L, finished = true))
         dao.upsertRide(ride("dangling", 2_000L))
