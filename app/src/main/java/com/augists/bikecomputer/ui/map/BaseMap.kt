@@ -10,14 +10,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.data.trackSegmentRanges
 import com.augists.bikecomputer.core.map.TiandituStyle
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
@@ -38,7 +42,10 @@ fun BaseMap(
     zoom: Double = 16.0,
     route: List<Pair<Double, Double>> = emptyList(),
     track: List<Pair<Double, Double>> = emptyList(),
+    trackSegmentStarts: List<Int> = emptyList(),
     interactive: Boolean = true,
+    fitTrack: Boolean = false,
+    position: LatLng? = center,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -121,14 +128,33 @@ fun BaseMap(
         loaded.getSourceAs<GeoJsonSource>(SOURCE_ROUTE)?.setGeoJson(lineGeoJson(route))
     }
 
-    LaunchedEffect(style, track) {
+    LaunchedEffect(style, track, trackSegmentStarts) {
         val loaded = style ?: return@LaunchedEffect
-        loaded.getSourceAs<GeoJsonSource>(SOURCE_TRACK)?.setGeoJson(lineGeoJson(track))
+        loaded.getSourceAs<GeoJsonSource>(SOURCE_TRACK)?.setGeoJson(trackGeoJson(track, trackSegmentStarts))
     }
 
-    LaunchedEffect(style, center) {
+    LaunchedEffect(style, track, fitTrack) {
+        if (style == null || !fitTrack || track.isEmpty()) return@LaunchedEffect
+        mapView.doOnLayout {
+            mapView.getMapAsync { map ->
+                val first = track.first()
+                val camera = if (track.all { it == first }) {
+                    CameraUpdateFactory.newLatLngZoom(LatLng(first.first, first.second), zoom)
+                } else {
+                    val bounds = LatLngBounds.Builder()
+                        .includes(track.map { (lat, lon) -> LatLng(lat, lon) })
+                        .build()
+                    val padding = (20 * context.resources.displayMetrics.density).toInt()
+                    CameraUpdateFactory.newLatLngBounds(bounds, padding)
+                }
+                map.moveCamera(camera)
+            }
+        }
+    }
+
+    LaunchedEffect(style, position) {
         val loaded = style ?: return@LaunchedEffect
-        loaded.getSourceAs<GeoJsonSource>(SOURCE_POSITION)?.setGeoJson(pointGeoJson(center))
+        loaded.getSourceAs<GeoJsonSource>(SOURCE_POSITION)?.setGeoJson(pointGeoJson(position))
     }
 
     AndroidView(modifier = modifier, factory = { mapView })
@@ -146,6 +172,18 @@ private fun lineGeoJson(points: List<Pair<Double, Double>>): String {
     if (points.size < 2) return EMPTY
     val coords = points.joinToString(",") { (lat, lon) -> "[$lon,$lat]" }
     return """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
+}
+
+private fun trackGeoJson(points: List<Pair<Double, Double>>, segmentStarts: List<Int>): String {
+    if (segmentStarts.isEmpty()) return lineGeoJson(points)
+    val segments = trackSegmentRanges(points.size, segmentStarts).filter { it.last > it.first }
+    if (segments.isEmpty()) return EMPTY
+    val lines = segments.joinToString(",") { segment ->
+        points.subList(segment.first, segment.last + 1).joinToString(",", "[", "]") { (lat, lon) ->
+            "[$lon,$lat]"
+        }
+    }
+    return """{"type":"Feature","properties":{},"geometry":{"type":"MultiLineString","coordinates":[$lines]}}"""
 }
 
 private fun pointGeoJson(point: LatLng?): String {

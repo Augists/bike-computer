@@ -30,7 +30,10 @@ object GpxWriter {
         sb.append("    <name>").append(escape(name)).append("</name>\n")
         sb.append("    <type>cycling</type>\n")
         sb.append("    <trkseg>\n")
-        for (p in points) {
+        for ((index, p) in points.withIndex()) {
+            if (index > 0 && p.startsSegment) {
+                sb.append("    </trkseg>\n    <trkseg>\n")
+            }
             sb.append("      <trkpt lat=\"").append(fmt(p.lat, 7))
                 .append("\" lon=\"").append(fmt(p.lon, 7)).append("\">\n")
             if (p.altitudeM != 0.0 && p.altitudeM.isFinite()) {

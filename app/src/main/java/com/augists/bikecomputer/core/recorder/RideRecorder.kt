@@ -67,6 +67,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     val completedLaps: List<LapRecord> get() = laps.toList()
     val currentDistanceM: Double get() = distanceM
     val currentSpeedMps: Double get() = speedMps
+    val currentLapMaxSpeedMps: Double get() = lapMaxSpeed
 
     fun start(wallMs: Long, elapsedMs: Long) {
         reset()
@@ -76,6 +77,25 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         lastTickMs = elapsedMs
         lapStartElapsed = elapsedMs
     }
+
+    fun restore(wallMs: Long, elapsedMs: Long, saved: RideResult, openLapMaxSpeedMps: Double) {
+        start(wallMs, elapsedMs)
+        // 只恢复已保存的计时。上次中断到这次继续之间的时间和位移不计入骑行。
+        startElapsedMs = elapsedMs - saved.elapsedMs
+        distanceM = saved.distanceM
+        movingMs = saved.movingMs
+        ascentM = saved.ascentM
+        descentM = saved.descentM
+        maxSpeedMps = saved.maxSpeedMps
+        caloriesKcal = saved.caloriesKcal
+        laps += saved.laps
+        lapIndex = (saved.laps.lastOrNull()?.index ?: 0) + 1
+        lapStartDistance = saved.laps.sumOf { it.distanceM }.coerceAtMost(distanceM)
+        lapStartElapsed = startElapsedMs + saved.laps.sumOf { it.durationMs }.coerceAtMost(saved.elapsedMs)
+        lapMaxSpeed = openLapMaxSpeedMps
+    }
+
+    fun rideElapsedMs(elapsedMs: Long): Long = (elapsedMs - startElapsedMs).coerceAtLeast(0L)
 
     fun reset() {
         phase = RidePhase.IDLE
@@ -91,6 +111,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         lastLat = Double.NaN
         lastLon = Double.NaN
         lastFixElapsedMs = 0L
+        lastSensorMs = 0L
         lastAltitudeM = Double.NaN
         speedWindow.clear()
         speedMps = 0.0
@@ -253,27 +274,40 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     }
 
     fun finish(elapsedMs: Long): RideResult {
+        val result = resultForFinish(elapsedMs)
+        if (phase != RidePhase.IDLE && phase != RidePhase.FINISHED) {
+            laps.clear()
+            laps += result.laps
+            phase = RidePhase.FINISHED
+        }
+        return result
+    }
+
+    /** 准备最终结果，数据库提交失败时仍能重试，避免重复生成最后一圈。 */
+    fun resultForFinish(elapsedMs: Long): RideResult {
         if (phase == RidePhase.IDLE) {
             return RideResult(0.0, 0L, 0L, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, emptyList())
         }
+        val result = buildResult(elapsedMs)
+        if (phase == RidePhase.FINISHED) return result
         val partial = distanceM - lapStartDistance
         if (partial > 1.0 || laps.isEmpty()) {
             val duration = (elapsedMs - lapStartElapsed).coerceAtLeast(0L)
-            laps += LapRecord(
+            val lastLap = LapRecord(
                 index = lapIndex,
                 distanceM = partial.coerceAtLeast(0.0),
                 durationMs = duration,
                 avgSpeedMps = if (duration > 0) partial / (duration / 1000.0) else 0.0,
                 maxSpeedMps = lapMaxSpeed,
             )
+            return result.copy(laps = result.laps + lastLap)
         }
-        phase = RidePhase.FINISHED
-        return buildResult(elapsedMs)
+        return result
     }
 
     fun snapshot(elapsedMs: Long): RideSnapshot {
         val elapsed = if (phase == RidePhase.IDLE) 0L
-        else (elapsedMs - startElapsedMs).coerceAtLeast(0L)
+        else rideElapsedMs(elapsedMs)
         return RideSnapshot(
             distanceM = distanceM,
             elapsedMs = elapsed,
@@ -294,7 +328,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     }
 
     fun buildResult(elapsedMs: Long): RideResult {
-        val elapsed = (elapsedMs - startElapsedMs).coerceAtLeast(0L)
+        val elapsed = rideElapsedMs(elapsedMs)
         return RideResult(
             distanceM = distanceM,
             elapsedMs = elapsed,

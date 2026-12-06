@@ -43,6 +43,7 @@ internal fun MapPage(state: UiRideState) {
                 center = center,
                 route = state.routePoints.map { it.lat to it.lon },
                 track = state.liveTrack,
+                trackSegmentStarts = state.liveTrackSegmentStarts,
             )
             // 没有任何位置也没有路线时，地图只能显示空白海面/灰底，
             // 必须在上面说清楚"为什么什么都没有、该怎么办"

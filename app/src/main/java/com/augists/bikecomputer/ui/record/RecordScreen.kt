@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,6 +100,7 @@ fun RecordScreen(
     var showStopConfirm by remember { mutableStateOf(false) }
     // 用户拒绝过一次权限后，再点"去开启权限"就直接跳系统设置（运行时弹窗不会再出现）
     var permissionAsked by rememberSaveable { mutableStateOf(false) }
+    var pendingRideAction by rememberSaveable { mutableStateOf<String?>(null) }
 
     val openAppSettings: () -> Unit = {
         runCatching {
@@ -111,10 +114,10 @@ fun RecordScreen(
         Unit
     }
 
-    val startRide: () -> Unit = {
+    val startRide: (String) -> Unit = { action ->
         ContextCompat.startForegroundService(
             context,
-            Intent(context, RecordingService::class.java).setAction(RecordingService.ACTION_START),
+            Intent(context, RecordingService::class.java).setAction(action),
         )
         Unit
     }
@@ -139,22 +142,29 @@ fun RecordScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
+        val action = pendingRideAction
+        pendingRideAction = null
         // 不要读 result map：如果用户之前已授予定位、只缺通知权限，
         // 回调里根本没有定位权限这一项，会把"已授权"误判成拒绝，
         // 表现就是点"开始骑行"没有任何反应。这里回查真实权限。
         if (hasFineLocation()) {
             // 之前是在"没权限"状态下注册的监听，必须重新注册一次才会有数据
             controller.restartLocation()
-            startRide()
+            action?.let(startRide)
         } else {
             permissionAsked = true
         }
     }
 
     // 点"开始骑行"：权限齐了立刻开始，否则先申请；回调里再开始，避免用户多点一次。
-    val ensurePermissionAndStart: () -> Unit = {
+    val ensurePermissionAndStart: (String) -> Unit = { action ->
         val missing = missingPermissions()
-        if (missing.isEmpty()) startRide() else permissionLauncher.launch(missing)
+        if (missing.isEmpty()) {
+            startRide(action)
+        } else {
+            pendingRideAction = action
+            permissionLauncher.launch(missing)
+        }
     }
 
     // 点"去开启权限"：先弹运行时权限；已经拒绝过就跳应用详情页
@@ -208,6 +218,13 @@ fun RecordScreen(
         }
     }
 
+    LaunchedEffect(state.recordingError) {
+        state.recordingError?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            controller.consumeRecordingError()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -216,7 +233,15 @@ fun RecordScreen(
         if (!riding) {
             IdleContent(
                 gps = state.gps,
-                onStart = ensurePermissionAndStart,
+                onStart = { ensurePermissionAndStart(RecordingService.ACTION_START) },
+                checkingRecovery = state.checkingRecovery,
+                interruptedRideSummary = state.interruptedRide?.let { ride ->
+                    "${Formatters.rideTitle(ride.startedAtMs)} · " +
+                        "${Formatters.distance(ride.distanceM, settings.imperialUnits)} " +
+                        "${Formatters.distanceUnit(settings.imperialUnits)} · ${Formatters.duration(ride.elapsedMs)}"
+                },
+                onContinueInterrupted = { ensurePermissionAndStart(RecordingService.ACTION_CONTINUE_INTERRUPTED) },
+                onFinishInterrupted = controller::finishInterruptedRide,
                 onHistory = onOpenHistory,
                 onSettings = onOpenSettings,
                 onRoutes = onOpenRoutes,
@@ -228,7 +253,8 @@ fun RecordScreen(
                 },
                 lastRideSummary = lastRide?.let { ride ->
                     "${Formatters.rideTitle(ride.startedAtMs)} · " +
-                        "${Formatters.distance(ride.distanceM)} km · " +
+                        "${Formatters.distance(ride.distanceM, settings.imperialUnits)} " +
+                        "${Formatters.distanceUnit(settings.imperialUnits)} · " +
                         Formatters.duration(ride.movingMs)
                 },
                 onOpenLastRide = lastRide?.let { ride -> { onOpenRideDetail(ride.id) } },
@@ -297,6 +323,10 @@ internal fun IdleContent(
     coarseOnly: Boolean = false,
     lastRideSummary: String? = null,
     onOpenLastRide: (() -> Unit)? = null,
+    checkingRecovery: Boolean = false,
+    interruptedRideSummary: String? = null,
+    onContinueInterrupted: () -> Unit = {},
+    onFinishInterrupted: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Row(
@@ -350,7 +380,19 @@ internal fun IdleContent(
                 coarseOnly = coarseOnly,
             )
             Spacer(Modifier.height(48.dp))
-            Box(
+            if (checkingRecovery) {
+                Text("正在检查上次骑行…", color = TextSecondary)
+            } else if (interruptedRideSummary != null) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("上次骑行中断", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Text(interruptedRideSummary, style = LabelStyle, textAlign = TextAlign.Center)
+                    Button(onClick = onContinueInterrupted) { Text("继续上次骑行") }
+                    TextButton(onClick = onFinishInterrupted) { Text("结束并保存") }
+                }
+            } else Box(
                 modifier = Modifier
                     .size(200.dp)
                     .clip(CircleShape)
@@ -366,7 +408,7 @@ internal fun IdleContent(
                     fontWeight = FontWeight.Medium,
                 )
             }
-            if (activeRouteName != null) {
+            if (activeRouteName != null && interruptedRideSummary == null) {
                 Spacer(Modifier.height(20.dp))
                 Text(
                     text = "跟随路线：$activeRouteName · ${Formatters.distance(activeRouteDistanceM)} km",
@@ -380,7 +422,7 @@ internal fun IdleContent(
                         .padding(8.dp),
                 )
             }
-            if (lastRideSummary != null) {
+            if (lastRideSummary != null && interruptedRideSummary == null) {
                 Spacer(Modifier.height(if (activeRouteName != null) 8.dp else 20.dp))
                 Text(
                     text = "上次骑行：$lastRideSummary",

@@ -41,13 +41,15 @@ import com.augists.bikecomputer.ui.theme.TextSecondary
 
 @Composable
 fun HistoryScreen(
+    imperial: Boolean,
     onBack: () -> Unit,
     onOpenRide: (String) -> Unit,
     onOpenStats: () -> Unit,
 ) {
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
-    val rides by dao.observeRides().collectAsStateWithLifecycle(initialValue = emptyList())
+    val allRides by dao.observeRides().collectAsStateWithLifecycle(initialValue = emptyList())
+    val rides = remember(allRides) { allRides.filter { it.finished } }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -85,7 +87,7 @@ fun HistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(rides, key = { it.id }) { ride ->
-                    RideRow(ride = ride, onClick = { onOpenRide(ride.id) })
+                    RideRow(ride = ride, imperial = imperial, onClick = { onOpenRide(ride.id) })
                 }
             }
         }
@@ -93,7 +95,7 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun RideRow(ride: RideEntity, onClick: () -> Unit) {
+private fun RideRow(ride: RideEntity, imperial: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -113,13 +115,13 @@ private fun RideRow(ride: RideEntity, onClick: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Row {
                 Text(
-                    text = "${Formatters.distance(ride.distanceM)} km",
+                    text = "${Formatters.distance(ride.distanceM, imperial)} ${Formatters.distanceUnit(imperial)}",
                     color = Accent,
                     fontSize = 13.sp,
                 )
                 Text(
                     text = "  ·  ${Formatters.duration(ride.movingMs)}  ·  " +
-                        "均速 ${Formatters.speed(ride.avgMovingSpeedMps)} km/h",
+                        "均速 ${Formatters.speed(ride.avgMovingSpeedMps, imperial)} ${Formatters.speedUnit(imperial)}",
                     color = TextSecondary,
                     fontSize = 13.sp,
                 )
@@ -127,14 +129,10 @@ private fun RideRow(ride: RideEntity, onClick: () -> Unit) {
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = "+${Formatters.elevation(ride.ascentM)} m",
+                text = "+${Formatters.elevation(ride.ascentM, imperial)} ${Formatters.elevationUnit(imperial)}",
                 color = TextSecondary,
                 fontSize = 13.sp,
             )
-            if (!ride.finished) {
-                Spacer(Modifier.height(4.dp))
-                Text(text = "已恢复", style = LabelStyle.copy(fontSize = 11.sp))
-            }
             // 没有里程基本等于没记到轨迹（多数是全程没拿到 GPS），
             // 列表里就标出来，别让人点进去才发现是空的
             if (ride.finished && ride.distanceM < 1.0) {

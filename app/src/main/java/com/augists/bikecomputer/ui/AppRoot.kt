@@ -4,10 +4,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.augists.bikecomputer.core.prefs.AppSettings
+import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.ui.history.HistoryScreen
 import com.augists.bikecomputer.ui.history.RideDetailScreen
 import com.augists.bikecomputer.ui.nav.NavigateScreen
@@ -36,6 +42,9 @@ object Routes {
 
 @Composable
 fun AppRoot() {
+    val context = LocalContext.current
+    val settingsRepository = remember(context) { SettingsRepository(context) }
+    val settings by settingsRepository.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     BikeComputerTheme {
         val navController = rememberNavController()
         Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
@@ -58,6 +67,7 @@ fun AppRoot() {
                 }
                 composable(Routes.HISTORY) {
                     HistoryScreen(
+                        imperial = settings.imperialUnits,
                         onBack = { navController.popBackStack() },
                         onOpenRide = { id -> navController.navigate(Routes.rideDetail(id)) },
                         onOpenStats = { navController.navigate(Routes.STATS) },
@@ -66,6 +76,7 @@ fun AppRoot() {
                 composable(Routes.RIDE_DETAIL) { entry ->
                     RideDetailScreen(
                         rideId = entry.arguments?.getString("rideId").orEmpty(),
+                        imperial = settings.imperialUnits,
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -76,7 +87,10 @@ fun AppRoot() {
                     RouteScreen(onBack = { navController.popBackStack() })
                 }
                 composable(Routes.STATS) {
-                    StatsScreen(onBack = { navController.popBackStack() })
+                    StatsScreen(
+                        imperial = settings.imperialUnits,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(Routes.NAVIGATE) {
                     NavigateScreen(

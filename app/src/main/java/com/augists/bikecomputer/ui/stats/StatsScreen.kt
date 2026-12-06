@@ -38,7 +38,7 @@ import java.time.temporal.TemporalAdjusters
 
 /** 骑行统计：本周 / 本月 / 全部，外加个人最佳。 */
 @Composable
-fun StatsScreen(onBack: () -> Unit) {
+fun StatsScreen(imperial: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
 
@@ -79,6 +79,7 @@ fun StatsScreen(onBack: () -> Unit) {
                 distanceM = weekDistance,
                 movingMs = weekMoving,
                 ascentM = weekAscent,
+                imperial = imperial,
             )
             Spacer(Modifier.height(12.dp))
             PeriodCard(
@@ -87,6 +88,7 @@ fun StatsScreen(onBack: () -> Unit) {
                 distanceM = monthDistance,
                 movingMs = monthMoving,
                 ascentM = monthAscent,
+                imperial = imperial,
             )
             Spacer(Modifier.height(12.dp))
             PeriodCard(
@@ -95,6 +97,7 @@ fun StatsScreen(onBack: () -> Unit) {
                 distanceM = allDistance,
                 movingMs = allMoving,
                 ascentM = allAscent,
+                imperial = imperial,
             )
 
             Spacer(Modifier.height(24.dp))
@@ -106,9 +109,17 @@ fun StatsScreen(onBack: () -> Unit) {
                     .background(SurfaceDark)
                     .padding(16.dp),
             ) {
-                BestRow("最长单次", "${Formatters.distance(bestDistance)} km")
-                BestRow("最大爬升", "${Formatters.elevation(bestAscent)} m")
-                BestRow("最快均速", "${Formatters.speed(bestSpeed)} km/h", subtitle = "5 km 以上")
+                val distanceUnit = Formatters.distanceUnit(imperial)
+                val elevationUnit = Formatters.elevationUnit(imperial)
+                val speedUnit = Formatters.speedUnit(imperial)
+                val minimumDistance = if (imperial) Formatters.distance(5_000.0, true) else "5"
+                BestRow("最长单次", "${Formatters.distance(bestDistance, imperial)} $distanceUnit")
+                BestRow("最大爬升", "${Formatters.elevation(bestAscent, imperial)} $elevationUnit")
+                BestRow(
+                    "最快均速",
+                    "${Formatters.speed(bestSpeed, imperial)} $speedUnit",
+                    subtitle = "$minimumDistance $distanceUnit 以上",
+                )
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -122,6 +133,7 @@ private fun PeriodCard(
     distanceM: Double,
     movingMs: Long,
     ascentM: Double,
+    imperial: Boolean,
 ) {
     Column(
         modifier = Modifier
@@ -139,9 +151,19 @@ private fun PeriodCard(
         }
         Spacer(Modifier.height(12.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
-            StatColumn("距离", Formatters.distance(distanceM), "km", Modifier.weight(1f))
+            StatColumn(
+                "距离",
+                Formatters.distance(distanceM, imperial),
+                Formatters.distanceUnit(imperial),
+                Modifier.weight(1f),
+            )
             StatColumn("时间", Formatters.duration(movingMs), "", Modifier.weight(1f))
-            StatColumn("爬升", Formatters.elevation(ascentM), "m", Modifier.weight(1f))
+            StatColumn(
+                "爬升",
+                Formatters.elevation(ascentM, imperial),
+                Formatters.elevationUnit(imperial),
+                Modifier.weight(1f),
+            )
         }
     }
 }

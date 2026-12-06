@@ -1,6 +1,5 @@
 package com.augists.bikecomputer.ui.history
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,21 +15,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,6 +47,8 @@ import com.augists.bikecomputer.BuildConfig
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.LapEntity
 import com.augists.bikecomputer.core.data.TrackPointEntity
+import com.augists.bikecomputer.core.data.trackSegmentRanges
+import com.augists.bikecomputer.core.data.trackSegmentStarts
 import com.augists.bikecomputer.core.export.GpxExport
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.map.TiandituStyle
@@ -57,15 +65,17 @@ import com.augists.bikecomputer.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.maplibre.android.geometry.LatLng
 
 @Composable
-fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
+fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
     val scope = rememberCoroutineScope()
 
     val ride by dao.observeRide(rideId).collectAsStateWithLifecycle(initialValue = null)
-    val points by dao.observePoints(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val loadedPoints by dao.observePoints(rideId).collectAsStateWithLifecycle(initialValue = null)
+    val points = loadedPoints.orEmpty()
     val laps by dao.observeLaps(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -94,26 +104,34 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
 
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = Formatters.distance(current.distanceM),
+                    text = Formatters.distance(current.distanceM, imperial),
                     color = TextPrimary,
                     fontSize = 56.sp,
                     fontWeight = FontWeight.Light,
                 )
                 Text(
-                    text = "km",
+                    text = Formatters.distanceUnit(imperial),
                     style = LabelStyle,
                     modifier = Modifier.padding(start = 6.dp, bottom = 12.dp),
                 )
             }
             Spacer(Modifier.height(20.dp))
 
-            StatsGrid(current.movingMs, current.elapsedMs, current.avgMovingSpeedMps, current.maxSpeedMps, current.ascentM, current.caloriesKcal)
+            StatsGrid(
+                movingMs = current.movingMs,
+                elapsedMs = current.elapsedMs,
+                avgSpeedMps = current.avgMovingSpeedMps,
+                maxSpeedMps = current.maxSpeedMps,
+                ascentM = current.ascentM,
+                caloriesKcal = current.caloriesKcal,
+                imperial = imperial,
+            )
 
             SensorStatsCard(points)
 
             Spacer(Modifier.height(20.dp))
             // 没有轨迹点时必须解释清楚，否则用户只看到一堆 0，以为是 app 坏了
-            GpsHints.finishedWarning(current.distanceM, points.size)?.let { warning ->
+            loadedPoints?.let { GpsHints.finishedWarning(current.distanceM, it.size) }?.let { warning ->
                 WarningBanner(
                     text = warning,
                     color = Amber,
@@ -123,53 +141,30 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit) {
             }
 
             if (points.size > 1) {
-                if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(14.dp)),
-                    ) {
-                        BaseMap(
-                            modifier = Modifier.fillMaxSize(),
-                            center = org.maplibre.android.geometry.LatLng(
-                                points.first().lat,
-                                points.first().lon,
-                            ),
-                            zoom = 14.0,
-                            track = points.map { it.lat to it.lon },
-                            interactive = false,
-                        )
-                    }
-                } else {
-                    TrackPreviewCard(points = points)
-                }
-                Spacer(Modifier.height(20.dp))
-            }
-
-            if (points.size > 1) {
-                SpeedChartCard(points)
+                RideTrackReview(rideId, points, imperial)
                 Spacer(Modifier.height(20.dp))
             }
 
             if (laps.isNotEmpty()) {
-                LapList(laps)
+                LapList(laps, imperial)
                 Spacer(Modifier.height(20.dp))
             }
 
-            ExportButton(
-                onExport = {
-                    scope.launch {
-                        val file = withContext(Dispatchers.IO) {
-                            GpxExport.buildFile(context, current, points)
+            if (loadedPoints != null) {
+                ExportButton(
+                    onExport = {
+                        scope.launch {
+                            val file = withContext(Dispatchers.IO) {
+                                GpxExport.buildFile(context, current, points)
+                            }
+                            GpxExport.share(context, file)
                         }
-                        GpxExport.share(context, file)
-                    }
-                },
-            )
+                    },
+                )
+            }
             // 没有轨迹点时导出的 GPX 只有统计信息，导入 Strava 后是空的，
             // 先说清楚，免得用户以为是导出失败
-            if (points.size < 2) {
+            if (loadedPoints != null && points.isEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "这条记录没有轨迹点，导出的 GPX 不包含路线",
@@ -223,16 +218,19 @@ private fun StatsGrid(
     maxSpeedMps: Double,
     ascentM: Double,
     caloriesKcal: Double,
+    imperial: Boolean,
 ) {
+    val speedUnit = Formatters.speedUnit(imperial)
+    val elevationUnit = Formatters.elevationUnit(imperial)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         StatBox("移动时间", Formatters.duration(movingMs), Modifier.weight(1f))
         StatBox("总时间", Formatters.duration(elapsedMs), Modifier.weight(1f))
-        StatBox("均速", "${Formatters.speed(avgSpeedMps)}", Modifier.weight(1f))
+        StatBox("均速", "${Formatters.speed(avgSpeedMps, imperial)} $speedUnit", Modifier.weight(1f))
     }
     Spacer(Modifier.height(10.dp))
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatBox("最大速度", "${Formatters.speed(maxSpeedMps)} km/h", Modifier.weight(1f))
-        StatBox("爬升", "${Formatters.elevation(ascentM)} m", Modifier.weight(1f))
+        StatBox("最大速度", "${Formatters.speed(maxSpeedMps, imperial)} $speedUnit", Modifier.weight(1f))
+        StatBox("爬升", "${Formatters.elevation(ascentM, imperial)} $elevationUnit", Modifier.weight(1f))
         StatBox("消耗", "${Formatters.calories(caloriesKcal)} kcal", Modifier.weight(1f))
     }
 }
@@ -252,7 +250,31 @@ private fun StatBox(label: String, value: String, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun SpeedChartCard(points: List<TrackPointEntity>) {
+private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, imperial: Boolean) {
+    val timeline = remember(points) { RideTimeline(points) }
+    var progress by rememberSaveable(rideId) { mutableStateOf(0f) }
+    val selectedIndex = timeline.nearestPoint(progress)
+    val selectedPoint = points[selectedIndex]
+    val selectedTime = Formatters.duration(timeline.elapsedMs(selectedIndex))
+    val selectedSpeed = "${Formatters.speed(selectedPoint.speedMps, imperial)} ${Formatters.speedUnit(imperial)}"
+    val segmentStarts = remember(points) { points.trackSegmentStarts() }
+
+    if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
+        BaseMap(
+            modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(14.dp)),
+            center = null,
+            zoom = 16.0,
+            track = remember(points) { points.map { it.lat to it.lon } },
+            trackSegmentStarts = segmentStarts,
+            interactive = false,
+            fitTrack = true,
+            position = LatLng(selectedPoint.lat, selectedPoint.lon),
+        )
+    } else {
+        TrackPreviewCard(points = points, selectedPoint = selectedPoint)
+    }
+    Spacer(Modifier.height(12.dp))
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -260,53 +282,59 @@ private fun SpeedChartCard(points: List<TrackPointEntity>) {
             .background(SurfaceDark)
             .padding(16.dp),
     ) {
-        Text(text = "速度曲线", style = LabelStyle)
-        Spacer(Modifier.height(12.dp))
-        Canvas(modifier = Modifier.fillMaxWidth().height(140.dp)) {
-            val sampled = downsample(points, 400)
-            if (sampled.size < 2) return@Canvas
-            val maxSpeed = sampled.maxOf { it.speedMps }.coerceAtLeast(1.0).toFloat()
-            val startMs = sampled.first().elapsedMs
-            val spanMs = (sampled.last().elapsedMs - startMs).coerceAtLeast(1L).toFloat()
-
-            val path = Path()
-            sampled.forEachIndexed { index, p ->
-                val x = (p.elapsedMs - startMs) / spanMs * size.width
-                val y = size.height - (p.speedMps.toFloat() / maxSpeed) * size.height * 0.92f
-                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(path = path, color = Accent, style = Stroke(width = 3f))
-
-            // 基线
-            drawLine(
-                color = Color_Guideline,
-                start = Offset(0f, size.height),
-                end = Offset(size.width, size.height),
-                strokeWidth = 1f,
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(text = "速度曲线", style = LabelStyle)
+            Text(text = "$selectedTime · $selectedSpeed", color = TextPrimary, fontSize = 13.sp)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+        val selection = rememberUpdatedState(selectedIndex)
+        Box(Modifier.fillMaxWidth().height(120.dp).drawWithCache {
+            val maxSpeed = points.maxOf { it.speedMps }.coerceAtLeast(1.0)
+            fun plot(index: Int) = Offset(
+                x = timeline.progressAt(index) * size.width,
+                y = size.height * (1f - 0.92f * (points[index].speedMps / maxSpeed).toFloat()),
+            )
+            val path = Path()
+            for (range in trackSegmentRanges(points.size, segmentStarts)) {
+                val steps = (range.last - range.first).coerceAtMost(399)
+                val first = plot(range.first)
+                path.moveTo(first.x, first.y)
+                for (sample in 1..steps) {
+                    val index = range.first + (sample.toLong() * (range.last - range.first) / steps).toInt()
+                    val plotted = plot(index)
+                    path.lineTo(plotted.x, plotted.y)
+                }
+            }
+            onDrawBehind {
+                drawLine(TextSecondary.copy(alpha = 0.3f), Offset(0f, size.height), Offset(size.width, size.height))
+                drawPath(path, Accent, style = Stroke(width = 2.dp.toPx()))
+                val cursor = plot(selection.value)
+                drawLine(TextSecondary, Offset(cursor.x, 0f), Offset(cursor.x, size.height))
+                drawCircle(TextPrimary, radius = 4.dp.toPx(), center = cursor)
+            }
+        })
+        Slider(
+            value = progress,
+            onValueChange = { progress = it },
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = "轨迹回看进度"
+                stateDescription = "$selectedTime，$selectedSpeed"
+            },
+        )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("0:00", style = LabelStyle.copy(fontSize = 10.sp))
             Text(
-                // 用相对时长，不能用绝对 elapsed（那是开机以来的时间）
-                Formatters.duration(points.last().elapsedMs - points.first().elapsedMs),
+                Formatters.duration(timeline.durationMs),
                 style = LabelStyle.copy(fontSize = 10.sp),
             )
         }
     }
 }
 
-private val Color_Guideline = androidx.compose.ui.graphics.Color(0x33FFFFFF)
-
-private fun downsample(points: List<TrackPointEntity>, target: Int): List<TrackPointEntity> {
-    if (points.size <= target) return points
-    val step = points.size.toFloat() / target
-    return (0 until target).map { i -> points[(i * step).toInt().coerceAtMost(points.lastIndex)] }
-}
-
 @Composable
-private fun LapList(laps: List<LapEntity>) {
+private fun LapList(laps: List<LapEntity>, imperial: Boolean) {
+    val distanceUnit = Formatters.distanceUnit(imperial)
+    val speedUnit = Formatters.speedUnit(imperial)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -328,7 +356,7 @@ private fun LapList(laps: List<LapEntity>) {
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "${Formatters.distance(lap.distanceM)} km",
+                    text = "${Formatters.distance(lap.distanceM, imperial)} $distanceUnit",
                     color = TextPrimary,
                     fontSize = 14.sp,
                     modifier = Modifier.weight(1f),
@@ -340,7 +368,7 @@ private fun LapList(laps: List<LapEntity>) {
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "${Formatters.speed(lap.avgSpeedMps)} km/h",
+                    text = "${Formatters.speed(lap.avgSpeedMps, imperial)} $speedUnit",
                     color = TextSecondary,
                     fontSize = 13.sp,
                 )

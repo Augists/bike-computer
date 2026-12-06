@@ -40,6 +40,45 @@ class RideRecorderTest {
         RideRecorder(config).also { it.start(baseWall, 0L) }
 
     @Test
+    fun `断点续骑保留统计和圈数且不累计中断时的位移和时间`() {
+        val config = RideConfig(autoPauseEnabled = false)
+        val before = started(config)
+        before.onFix(fix(baseLat, baseLon, 6.0, 1_000L), 1_000L)
+        before.onTick(1_000L)
+        before.onFix(fix(baseLat + degForMeters(6.0), baseLon, 6.0, 2_000L), 2_000L)
+        before.onTick(2_000L)
+        val firstLap = before.newLap(2_000L)
+        before.onFix(fix(baseLat + degForMeters(12.0), baseLon, 8.0, 3_000L), 3_000L)
+        before.onTick(3_000L)
+        val saved = before.buildResult(3_000L)
+
+        // 新进程的单调时钟可以比旧进程还小，例如手机刚重启。
+        val after = RideRecorder(config)
+        after.restore(baseWall, 100L, saved, before.currentLapMaxSpeedMps)
+        assertEquals(saved, after.buildResult(100L))
+        assertEquals(2, after.snapshot(100L).lapCount)
+        assertEquals(0.0, after.currentSpeedMps, 0.0)
+
+        val resumedLat = baseLat + degForMeters(150.0)
+        after.onFix(fix(resumedLat, baseLon, 4.0, 60_000L), 200L)
+        assertEquals(saved.distanceM, after.currentDistanceM, 0.001)
+        assertEquals(3_100L, after.rideElapsedMs(200L))
+        after.onFix(fix(resumedLat + degForMeters(4.0), baseLon, 4.0, 61_000L), 1_200L)
+        after.onTick(1_200L)
+
+        val finished = after.resultForFinish(1_200L)
+        assertEquals(saved.distanceM + 4.0, finished.distanceM, 0.01)
+        assertEquals(4_100L, finished.elapsedMs)
+        assertEquals(4_100L, finished.movingMs)
+        assertEquals(firstLap, finished.laps.first())
+        assertEquals(2, finished.laps.last().index)
+        assertEquals(2_100L, finished.laps.last().durationMs)
+        assertEquals(before.currentLapMaxSpeedMps, finished.laps.last().maxSpeedMps, 0.0)
+        assertEquals(finished, after.resultForFinish(1_200L))
+        assertEquals(RidePhase.RECORDING, after.phase)
+    }
+
+    @Test
     fun `匀速直行时累计距离`() {
         val recorder = started()
         val step = degForMeters(5.0)

@@ -1,5 +1,6 @@
 package com.augists.bikecomputer.core.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -21,6 +22,8 @@ data class RideEntity(
     val caloriesKcal: Double = 0.0,
     val name: String = "",
     val finished: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val checkpointAtMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val checkpointLapMaxSpeedMps: Double = 0.0,
 )
 
 @Entity(
@@ -43,6 +46,7 @@ data class TrackPointEntity(
     val hrBpm: Int = 0,
     /** 踏频（rpm），0 表示当次没连踏频计 */
     val cadenceRpm: Int = 0,
+    @ColumnInfo(defaultValue = "0") val startsSegment: Boolean = false,
 )
 
 @Entity(

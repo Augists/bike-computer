@@ -35,6 +35,7 @@ class RecordingService : Service() {
         const val NOTIF_ID = 1001
 
         const val ACTION_START = "com.augists.bikecomputer.action.START"
+        const val ACTION_CONTINUE_INTERRUPTED = "com.augists.bikecomputer.action.CONTINUE_INTERRUPTED"
         const val ACTION_PAUSE = "com.augists.bikecomputer.action.PAUSE"
         const val ACTION_RESUME = "com.augists.bikecomputer.action.RESUME"
         const val ACTION_LAP = "com.augists.bikecomputer.action.LAP"
@@ -54,13 +55,13 @@ class RecordingService : Service() {
         ensureChannel()
         stateJob = scope.launch {
             controller.state.collect { state ->
+                val wasRecording = latest.phase == RidePhase.RECORDING || latest.phase == RidePhase.PAUSED
                 latest = state
-                if (foreground) {
-                    notificationManager().notify(NOTIF_ID, buildNotification(state))
-                }
-                if (state.phase == RidePhase.IDLE && foreground) {
+                if (state.phase == RidePhase.IDLE && wasRecording && foreground) {
                     stopForegroundCompat()
                     stopSelf()
+                } else if (foreground) {
+                    notificationManager().notify(NOTIF_ID, buildNotification(state))
                 }
             }
         }
@@ -68,10 +69,14 @@ class RecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel()
-        when (intent?.action) {
-            ACTION_START -> {
+        val action = intent?.action
+        when (action) {
+            ACTION_START, ACTION_CONTINUE_INTERRUPTED -> {
                 ensureForeground()
-                controller.start()
+                scope.launch {
+                    controller.start(continueInterrupted = action == ACTION_CONTINUE_INTERRUPTED)
+                    if (!controller.isRecording) stopSelf(startId)
+                }
             }
             ACTION_PAUSE -> {
                 ensureForeground()
@@ -86,9 +91,11 @@ class RecordingService : Service() {
                 controller.lap()
             }
             ACTION_STOP -> {
+                if (!controller.isRecording) {
+                    stopForegroundCompat()
+                    stopSelf()
+                }
                 controller.stop()
-                stopForegroundCompat()
-                stopSelf()
                 return START_NOT_STICKY
             }
             else -> {
@@ -158,13 +165,15 @@ class RecordingService : Service() {
             .setContentIntent(contentIntent)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
-        builder.addAction(
-            R.drawable.ic_stat_ride,
-            if (paused) "继续" else "暂停",
-            serviceIntent(if (paused) ACTION_RESUME else ACTION_PAUSE),
-        )
-        builder.addAction(R.drawable.ic_stat_ride, "计圈", serviceIntent(ACTION_LAP))
-        builder.addAction(R.drawable.ic_stat_ride, "结束", serviceIntent(ACTION_STOP))
+        if (state.phase == RidePhase.RECORDING || paused) {
+            builder.addAction(
+                R.drawable.ic_stat_ride,
+                if (paused) "继续" else "暂停",
+                serviceIntent(if (paused) ACTION_RESUME else ACTION_PAUSE),
+            )
+            builder.addAction(R.drawable.ic_stat_ride, "计圈", serviceIntent(ACTION_LAP))
+            builder.addAction(R.drawable.ic_stat_ride, "结束", serviceIntent(ACTION_STOP))
+        }
         return builder.build()
     }
 

@@ -56,6 +56,20 @@ class GpxWriterTest {
     }
 
     @Test
+    fun `中断后续骑的点写入新的轨迹段`() {
+        val resumed = points.toMutableList()
+        resumed[2] = resumed[2].copy(startsSegment = true)
+        val gpx = GpxWriter.build(ride, resumed, "继续骑行")
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(ByteArrayInputStream(gpx.toByteArray(Charsets.UTF_8)))
+
+        val segments = doc.getElementsByTagName("trkseg")
+        assertEquals(2, segments.length)
+        assertEquals(2, (segments.item(0) as org.w3c.dom.Element).getElementsByTagName("trkpt").length)
+        assertEquals(1, (segments.item(1) as org.w3c.dom.Element).getElementsByTagName("trkpt").length)
+    }
+
+    @Test
     fun `没有轨迹点时仍然是合法 GPX`() {
         val gpx = GpxWriter.build(ride, emptyList(), "空")
         val factory = DocumentBuilderFactory.newInstance()

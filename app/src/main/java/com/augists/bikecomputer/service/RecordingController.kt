@@ -2,6 +2,7 @@ package com.augists.bikecomputer.service
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.room.withTransaction
 import com.augists.bikecomputer.BuildConfig
 import com.augists.bikecomputer.core.ble.BleSensorManager
 import com.augists.bikecomputer.core.ble.BleSensorState
@@ -9,16 +10,19 @@ import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.LapEntity
 import com.augists.bikecomputer.core.data.RideEntity
 import com.augists.bikecomputer.core.data.TrackPointEntity
+import com.augists.bikecomputer.core.data.trackSegmentStarts
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.geo.Geo
 import com.augists.bikecomputer.core.location.AndroidLocationSource
 import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.LapRecord
 import com.augists.bikecomputer.core.model.RidePhase
+import com.augists.bikecomputer.core.model.RideResult
 import com.augists.bikecomputer.core.model.RideSnapshot
 import com.augists.bikecomputer.core.nav.AmapRoutingProvider
 import com.augists.bikecomputer.core.nav.RerouteDecider
 import com.augists.bikecomputer.core.nav.RoutingProvider
+import com.augists.bikecomputer.core.prefs.AppSettings
 import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.core.recorder.RecorderEvent
 import com.augists.bikecomputer.core.recorder.RideConfig
@@ -34,6 +38,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,8 +71,12 @@ data class UiRideState(
     val currentLon: Double? = null,
     /** 本次骑行已走的轨迹点（lat, lon），供地图画线 */
     val liveTrack: List<Pair<Double, Double>> = emptyList(),
+    val liveTrackSegmentStarts: List<Int> = emptyList(),
     /** BLE 传感器状态（速度/踏频/心率） */
     val sensors: BleSensorState = BleSensorState(),
+    val checkingRecovery: Boolean = false,
+    val interruptedRide: RideEntity? = null,
+    val recordingError: String? = null,
 )
 
 /**
@@ -97,21 +106,25 @@ class RecordingController private constructor(private val app: Context) {
         private const val SENSOR_STALE_MS = 5_000L
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val locationSource = AndroidLocationSource(app)
     /** BLE 速度/踏频/心率传感器：GPS 收不到信号时靠它继续记录 */
     val sensors = BleSensorManager(app)
-    private val dao = AppDatabase.get(app).rideDao()
+    private val database = AppDatabase.get(app)
+    private val dao = database.rideDao()
     private val settingsRepository = SettingsRepository(app)
 
     private var recorder = RideRecorder()
-    private var rideId: String? = null
-    private var startWallMs = 0L
+    private var activeRide: RideEntity? = null
     private var seq = 0
+    private var startTrackSegment = false
     private var lastFlushMs = 0L
+    private var checkpointRequested = false
+    private var endingRide = false
+    private var recoveryReady = false
 
     private val pending = mutableListOf<TrackPointEntity>()
-    private val writeMutex = Mutex()
+    private val sessionMutex = Mutex()
 
     private var fixJob: Job? = null
     private var tickerJob: Job? = null
@@ -123,6 +136,7 @@ class RecordingController private constructor(private val app: Context) {
 
     /** 本次骑行已走的点，用于地图实时画线 */
     private val liveTrack = mutableListOf<Pair<Double, Double>>()
+    private val liveTrackSegmentStarts = mutableListOf<Int>()
 
     /** 有新的轨迹点、但还没同步给 UI（避免每个点都全量复制列表） */
     private var liveTrackDirty = false
@@ -142,14 +156,14 @@ class RecordingController private constructor(private val app: Context) {
     /** 有多少个界面正在用"定位预览"（用 owner 令牌，见 beginLocationPreview） */
     private val previewOwners = mutableSetOf<Any>()
 
-    private val _state = MutableStateFlow(UiRideState())
+    private val _state = MutableStateFlow(UiRideState(checkingRecovery = true))
     val state: StateFlow<UiRideState> = _state.asStateFlow()
+    private val recoveryJob = scope.launch { refreshRecovery() }
 
     val isRecording: Boolean
         get() = _state.value.phase == RidePhase.RECORDING || _state.value.phase == RidePhase.PAUSED
 
     init {
-        scope.launch { recoverDanglingRides() }
         gpsJob = scope.launch {
             locationSource.status.collect { gps -> _state.update { it.copy(gps = gps) } }
         }
@@ -166,33 +180,42 @@ class RecordingController private constructor(private val app: Context) {
         }
     }
 
-    fun start() {
-        if (_state.value.phase != RidePhase.IDLE) return
-        scope.launch {
+    suspend fun start(continueInterrupted: Boolean = false) = sessionMutex.withLock {
+        recoveryJob.join()
+        if (!recoveryReady) refreshRecovery()
+        if (!recoveryReady) return@withLock
+        if (isRecording || _state.value.checkingRecovery) return@withLock
+        val interrupted = _state.value.interruptedRide
+        if (continueInterrupted != (interrupted != null)) return@withLock
+
+        try {
             val settings = settingsRepository.settings.first()
             voiceCuesEnabled = settings.voiceCues
             turnAnnouncer.reset()
-            recorder = RideRecorder(
-                RideConfig(
-                    weightKg = settings.weightKg,
-                    autoPauseEnabled = settings.autoPause,
-                    autoLapEveryMeters = settings.autoLapKm * 1000.0,
-                ),
-            )
+            val points = interrupted?.let { dao.getPoints(it.id) }.orEmpty()
+            val savedLaps = interrupted?.let { dao.getLaps(it.id) }.orEmpty()
+            loadActiveRoute()
             val nowElapsed = SystemClock.elapsedRealtime()
-            startWallMs = System.currentTimeMillis()
-            recorder.start(startWallMs, nowElapsed)
-
-            val id = UUID.randomUUID().toString()
-            rideId = id
-            seq = 0
+            val nowWall = System.currentTimeMillis()
+            val ride = interrupted ?: RideEntity(id = UUID.randomUUID().toString(), startedAtMs = nowWall)
+            recorder = newRecorder(settings)
+            if (interrupted == null) {
+                dao.upsertRide(ride)
+                recorder.start(ride.startedAtMs, nowElapsed)
+            } else {
+                recorder.restore(ride.startedAtMs, nowElapsed, ride.toResult(savedLaps), ride.checkpointLapMaxSpeedMps)
+            }
+            activeRide = ride
+            seq = (points.lastOrNull()?.seq ?: -1) + 1
+            startTrackSegment = points.isNotEmpty()
             lastFlushMs = nowElapsed
+            checkpointRequested = false
             pending.clear()
             liveTrack.clear()
+            liveTrack.addAll(points.map { it.lat to it.lon })
+            liveTrackSegmentStarts.clear()
+            liveTrackSegmentStarts.addAll(points.trackSegmentStarts())
             liveTrackDirty = false
-            dao.upsertRide(RideEntity(id = id, startedAtMs = startWallMs))
-
-            loadActiveRoute()
 
             // 上车前把上次用过的传感器自动连上，省得每次开骑都要进设置点一遍
             if (settings.sensorAddress.isNotBlank() && !sensors.state.value.connected) {
@@ -204,16 +227,34 @@ class RecordingController private constructor(private val app: Context) {
             sensors.setWheelCircumference(settings.wheelCircumferenceM)
 
             locationSource.start()
-            _state.value = UiRideState(
+            _state.update { current -> current.copy(
                 phase = RidePhase.RECORDING,
-                startedAtMs = startWallMs,
+                startedAtMs = ride.startedAtMs,
                 gps = locationSource.status.value,
+                snapshot = recorder.snapshot(nowElapsed),
+                laps = recorder.completedLaps,
                 routeName = routeName,
                 routePoints = routePoints,
-            )
+                routeProgress = null,
+                liveTrack = liveTrack.toList(),
+                liveTrackSegmentStarts = liveTrackSegmentStarts.toList(),
+                interruptedRide = null,
+                recordingError = null,
+            ) }
             attachFlows()
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            reportError("无法开始记录，请重试", error)
         }
     }
+
+    private fun newRecorder(settings: AppSettings) = RideRecorder(
+        RideConfig(
+            weightKg = settings.weightKg,
+            autoPauseEnabled = settings.autoPause,
+            autoLapEveryMeters = settings.autoLapKm * 1000.0,
+        ),
+    )
 
     /** 开始记录前把选中的路线读进来，构建投影追踪器。 */
     private suspend fun loadActiveRoute() {
@@ -247,86 +288,90 @@ class RecordingController private constructor(private val app: Context) {
     }
 
     fun pause() {
-        if (!isRecording) return
+        if (!isRecording || endingRide) return
         recorder.pause(SystemClock.elapsedRealtime())
+        checkpointRequested = true
         publish()
     }
 
     fun resume() {
-        if (_state.value.phase != RidePhase.PAUSED) return
+        if (_state.value.phase != RidePhase.PAUSED || endingRide) return
         recorder.resume(SystemClock.elapsedRealtime())
+        checkpointRequested = true
         publish()
     }
 
     fun lap() {
-        if (!isRecording) return
+        if (!isRecording || endingRide) return
         recorder.newLap(SystemClock.elapsedRealtime())
+        checkpointRequested = true
         _state.update { it.copy(laps = recorder.completedLaps) }
     }
 
     fun stop() {
-        val id = rideId ?: return
         scope.launch {
-            fixJob?.cancel()
-            tickerJob?.cancel()
-
-            val result = recorder.finish(SystemClock.elapsedRealtime())
-            locationSource.stop()
-            // 结束骑行后如果还有界面在预览定位（首页没销毁的情况），
-            // 必须把定位重新开起来，否则回到首页会一直卡在"正在搜星"。
-            if (previewOwners.isNotEmpty()) locationSource.start()
-
-            flushPending(force = true)
-
-            val ride = dao.getRide(id)
-            if (ride != null) {
-                dao.updateRide(
-                    ride.copy(
-                        endedAtMs = System.currentTimeMillis(),
-                        distanceM = result.distanceM,
-                        elapsedMs = result.elapsedMs,
-                        movingMs = result.movingMs,
-                        ascentM = result.ascentM,
-                        descentM = result.descentM,
-                        avgSpeedMps = result.avgSpeedMps,
-                        maxSpeedMps = result.maxSpeedMps,
-                        avgMovingSpeedMps = result.avgMovingSpeedMps,
-                        caloriesKcal = result.caloriesKcal,
-                        name = Formatters.rideTitle(startWallMs),
-                        finished = true,
-                    ),
+            sessionMutex.withLock {
+                val ride = activeRide ?: return@withLock
+                endingRide = true
+                fixJob?.cancelAndJoin()
+                tickerJob?.cancelAndJoin()
+                try {
+                    val result = recorder.resultForFinish(SystemClock.elapsedRealtime())
+                    saveFinished(ride, result, System.currentTimeMillis(), pending.toList())
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reportError("保存骑行失败，请重新结束骑行", error)
+                    attachFlows()
+                    return@withLock
+                } finally {
+                    endingRide = false
+                }
+                locationSource.stop()
+                if (previewOwners.isNotEmpty()) locationSource.start()
+                activeRide = null
+                pending.clear()
+                recorder.reset()
+                routeTracker = null
+                routePoints = emptyList()
+                routeName = null
+                liveTrack.clear()
+                liveTrackSegmentStarts.clear()
+                liveTrackDirty = false
+                turnAnnouncer.reset()
+                rerouteDecider.reset()
+                routingProvider = null
+                destinationLat = null
+                destinationLon = null
+                voiceCoach?.shutdown()
+                voiceCoach = null
+                _state.value = UiRideState(
+                    gps = locationSource.status.value,
+                    lastFinishedRideId = ride.id,
+                    checkingRecovery = true,
                 )
-                dao.insertLaps(
-                    result.laps.map {
-                        LapEntity(
-                            rideId = id,
-                            lapIndex = it.index,
-                            distanceM = it.distanceM,
-                            durationMs = it.durationMs,
-                            avgSpeedMps = it.avgSpeedMps,
-                            maxSpeedMps = it.maxSpeedMps,
-                        )
-                    },
-                )
+                refreshRecovery()
             }
-            rideId = null
-            recorder.reset()
-            routeTracker = null
-            routePoints = emptyList()
-            routeName = null
-            liveTrack.clear()
-            liveTrackDirty = false
-            turnAnnouncer.reset()
-            rerouteDecider.reset()
-            routingProvider = null
-            destinationLat = null
-            destinationLon = null
-            voiceCoach?.shutdown()
-            voiceCoach = null
-            _state.value = UiRideState(
-                gps = locationSource.status.value,
-                lastFinishedRideId = id,
-            )
+        }
+    }
+
+    fun finishInterruptedRide() {
+        scope.launch {
+            sessionMutex.withLock {
+                val ride = _state.value.interruptedRide ?: return@withLock
+                try {
+                    val result = ride.toResult(dao.getLaps(ride.id))
+                    val saved = RideRecorder().apply {
+                        restore(ride.startedAtMs, 0L, result, ride.checkpointLapMaxSpeedMps)
+                    }
+                    saveFinished(ride, saved.resultForFinish(0L), ride.checkpointAtMs)
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reportError("保存上次骑行失败，请重试", error)
+                    return@withLock
+                }
+                _state.update { it.copy(lastFinishedRideId = ride.id, interruptedRide = null, checkingRecovery = true) }
+                refreshRecovery()
+            }
         }
     }
 
@@ -361,6 +406,10 @@ class RecordingController private constructor(private val app: Context) {
         _state.update { it.copy(lastFinishedRideId = null) }
     }
 
+    fun consumeRecordingError() {
+        _state.update { it.copy(recordingError = null) }
+    }
+
     // ── 内部 ────────────────────────────────────────────────────────────
 
     private fun attachFlows() {
@@ -375,30 +424,32 @@ class RecordingController private constructor(private val app: Context) {
                     return@collect
                 }
                 val now = SystemClock.elapsedRealtime()
+                val previousSample = recorder.lastSample
                 val events = recorder.onFix(fix, now)
                 handleEvents(events)
 
-                val sample = recorder.lastSample
-                val id = rideId
-                if (sample != null && id != null) {
-                    pending += TrackPointEntity(
-                        rideId = id,
-                        seq = seq++,
-                        wallMs = sample.wallMs,
-                        elapsedMs = sample.elapsedMs,
-                        lat = sample.lat,
-                        lon = sample.lon,
-                        altitudeM = sample.altitudeM,
-                        speedMps = sample.speedMps,
-                        bearingDeg = sample.bearingDeg,
-                        accuracyM = sample.accuracyM,
-                        // 传感器可能中途掉线，取当前值即可：掉线后是 0/旧值，
-                        // 详情页只统计有值（>0）的点
-                        hrBpm = _state.value.sensors.heartRateBpm ?: 0,
-                        cadenceRpm = _state.value.sensors.cadenceRpm ?: 0,
-                    )
+                val sample = recorder.lastSample ?: return@collect
+                if (sample === previousSample) return@collect
+                val ride = activeRide ?: return@collect
+                pending += TrackPointEntity(
+                    rideId = ride.id,
+                    seq = seq++,
+                    wallMs = sample.wallMs,
+                    elapsedMs = recorder.rideElapsedMs(sample.elapsedMs),
+                    lat = sample.lat,
+                    lon = sample.lon,
+                    altitudeM = sample.altitudeM,
+                    speedMps = sample.speedMps,
+                    bearingDeg = sample.bearingDeg,
+                    accuracyM = sample.accuracyM,
+                    hrBpm = _state.value.sensors.heartRateBpm ?: 0,
+                    cadenceRpm = _state.value.sensors.cadenceRpm ?: 0,
+                    startsSegment = startTrackSegment,
+                )
+                if (startTrackSegment) {
+                    startTrackSegment = false
+                    liveTrackSegmentStarts += liveTrack.size
                 }
-                flushPending(force = false)
 
                 val progress = routeTracker?.onFix(fix.lat, fix.lon)
                 liveTrack += fix.lat to fix.lon
@@ -444,9 +495,12 @@ class RecordingController private constructor(private val app: Context) {
                 if (liveTrackDirty) {
                     liveTrackDirty = false
                     val snapshot = liveTrack.toList()
-                    _state.update { it.copy(liveTrack = snapshot) }
+                    _state.update {
+                        it.copy(liveTrack = snapshot, liveTrackSegmentStarts = liveTrackSegmentStarts.toList())
+                    }
                 }
                 publish()
+                checkpoint(nowElapsed)
             }
         }
     }
@@ -467,6 +521,7 @@ class RecordingController private constructor(private val app: Context) {
 
     private fun handleEvents(events: List<RecorderEvent>) {
         if (events.isEmpty()) return
+        checkpointRequested = true
         _state.update { it.copy(phase = recorder.phase) }
     }
 
@@ -510,7 +565,8 @@ class RecordingController private constructor(private val app: Context) {
         coach.speak(text)
     }
 
-    private fun publish() {        val snapshot = recorder.snapshot(SystemClock.elapsedRealtime())
+    private fun publish() {
+        val snapshot = recorder.snapshot(SystemClock.elapsedRealtime())
         _state.update {
             it.copy(
                 phase = recorder.phase,
@@ -520,69 +576,147 @@ class RecordingController private constructor(private val app: Context) {
         }
     }
 
-    private fun flushPending(force: Boolean) {
-        if (pending.isEmpty()) return
-        val now = SystemClock.elapsedRealtime()
-        val due = force ||
-            pending.size >= FLUSH_BATCH ||
-            now - lastFlushMs >= FLUSH_INTERVAL_MS
+    private suspend fun checkpoint(now: Long) {
+        val ride = activeRide ?: return
+        val due = checkpointRequested || pending.size >= FLUSH_BATCH || now - lastFlushMs >= FLUSH_INTERVAL_MS
         if (!due) return
 
         lastFlushMs = now
+        checkpointRequested = false
         val batch = pending.toList()
-        pending.clear()
-        scope.launch(Dispatchers.IO) {
-            writeMutex.withLock { dao.insertPoints(batch) }
+        val result = recorder.buildResult(now)
+        val saved = ride.withResult(result).copy(
+            checkpointAtMs = System.currentTimeMillis(),
+            checkpointLapMaxSpeedMps = recorder.currentLapMaxSpeedMps,
+        )
+        try {
+            persist(saved, result.laps, batch)
+            pending.subList(0, batch.size).clear()
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            reportError("暂时无法保存骑行，应用会自动重试", error)
         }
     }
 
-    /** 上次进程被杀 / 手机重启导致的"悬空"骑行：按已落库的点补全统计并收尾。 */
-    private suspend fun recoverDanglingRides() {
-        val dangling = runCatching { dao.danglingRides() }.getOrDefault(emptyList())
-        for (ride in dangling) {
-            val points = runCatching { dao.getPoints(ride.id) }.getOrDefault(emptyList())
-            if (points.isEmpty()) {
-                runCatching { dao.deleteRide(ride.id) }
-                continue
+    private suspend fun saveFinished(
+        ride: RideEntity,
+        result: RideResult,
+        endWallMs: Long,
+        points: List<TrackPointEntity> = emptyList(),
+    ) {
+        val finished = ride.withResult(result).copy(
+            endedAtMs = endWallMs.coerceAtLeast(ride.startedAtMs),
+            name = ride.name.ifEmpty { Formatters.rideTitle(ride.startedAtMs) },
+            finished = true,
+            checkpointAtMs = 0L,
+            checkpointLapMaxSpeedMps = 0.0,
+        )
+        persist(finished, result.laps, points)
+    }
+
+    private suspend fun persist(ride: RideEntity, laps: List<LapRecord>, points: List<TrackPointEntity>) {
+        database.withTransaction {
+            if (points.isNotEmpty()) dao.insertPoints(points)
+            if (laps.isNotEmpty()) {
+                dao.insertLaps(laps.map {
+                    LapEntity(ride.id, it.index, it.distanceM, it.durationMs, it.avgSpeedMps, it.maxSpeedMps)
+                })
             }
-            var distance = 0.0
-            var ascent = 0.0
-            var lastAltitude = Double.NaN
-            for (i in 1 until points.size) {
-                val a = points[i - 1]
-                val b = points[i]
-                val step = Geo.distanceMeters(a.lat, a.lon, b.lat, b.lon)
-                if (step in 0.5..200.0) {
-                    distance += step
-                    if (!lastAltitude.isNaN() && b.altitudeM != 0.0) {
-                        val d = b.altitudeM - lastAltitude
-                        if (d >= 3.0) ascent += d
+            dao.updateRide(ride)
+        }
+    }
+
+    private suspend fun refreshRecovery() {
+        recoveryReady = false
+        try {
+            val interrupted = dao.danglingRides().firstNotNullOfOrNull { ride ->
+                if (ride.checkpointAtMs > 0L) {
+                    ride
+                } else {
+                    val points = dao.getPoints(ride.id)
+                    if (points.isEmpty()) {
+                        dao.deleteRide(ride.id)
+                        null
+                    } else {
+                        recoverLegacyRide(ride, points)
                     }
-                    lastAltitude = b.altitudeM
                 }
             }
-            val last = points.last()
-            // 恢复时不能用最后一个点的 elapsedMs 直接当总时长：
-            // 那个值是"开机以来的毫秒数 - 开始时的毫秒数"，进程被杀/重启过之后
-            // 可能变成几十小时（历史上真出现过 72:27:25 这种记录）。
-            // 用墙钟时间差兜底，并且夹在合理区间内。
-            val wallElapsed = (last.wallMs - ride.startedAtMs).coerceIn(0L, MAX_RECOVER_ELAPSED_MS)
-            val moving = minOf(last.elapsedMs.coerceIn(0L, MAX_RECOVER_ELAPSED_MS), wallElapsed)
-            runCatching {
-                dao.updateRide(
-                    ride.copy(
-                        endedAtMs = last.wallMs,
-                        distanceM = distance,
-                        elapsedMs = wallElapsed,
-                        movingMs = moving,
-                        ascentM = ascent,
-                        avgSpeedMps = if (wallElapsed > 0) distance / (wallElapsed / 1000.0) else 0.0,
-                        avgMovingSpeedMps = if (moving > 0) distance / (moving / 1000.0) else 0.0,
-                        name = Formatters.rideTitle(ride.startedAtMs),
-                        finished = true,
-                    ),
-                )
+            recoveryReady = true
+            _state.update { it.copy(interruptedRide = interrupted) }
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            reportError("暂时无法检查中断的骑行，请重试", error)
+        } finally {
+            _state.update { it.copy(checkingRecovery = false) }
+        }
+    }
+
+    /** 旧版只存了轨迹点，用墙钟恢复总时长，并将开机时间改为骑行相对时间。 */
+    private suspend fun recoverLegacyRide(ride: RideEntity, points: List<TrackPointEntity>): RideEntity {
+        val first = points.first()
+        val last = points.last()
+        val elapsed = (last.wallMs - ride.startedAtMs).coerceIn(0L, MAX_RECOVER_ELAPSED_MS)
+        val firstOffset = (first.wallMs - ride.startedAtMs).coerceIn(0L, elapsed)
+        val normalized = points.map { point ->
+            point.copy(elapsedMs = (firstOffset + point.elapsedMs - first.elapsedMs).coerceIn(0L, elapsed))
+        }
+        var distance = 0.0
+        var moving = 0L
+        var ascent = 0.0
+        var descent = 0.0
+        for (index in 1..normalized.lastIndex) {
+            val a = normalized[index - 1]
+            val b = normalized[index]
+            val step = Geo.distanceMeters(a.lat, a.lon, b.lat, b.lon)
+            val duration = b.elapsedMs - a.elapsedMs
+            if (duration in 1L..GpsStatus.STALE_AFTER_MS && step in 0.5..200.0) {
+                distance += step
+                if (b.speedMps >= 0.83) moving += duration
+                if (a.altitudeM != 0.0 && b.altitudeM != 0.0) {
+                    val change = b.altitudeM - a.altitudeM
+                    if (change >= 3.0) ascent += change
+                    if (change <= -3.0) descent -= change
+                }
             }
         }
+        val maxSpeed = points.maxOf { it.speedMps }
+        val saved = ride.copy(
+            distanceM = distance,
+            elapsedMs = elapsed,
+            movingMs = moving,
+            ascentM = ascent,
+            descentM = descent,
+            avgSpeedMps = if (elapsed > 0L) distance * 1000 / elapsed else 0.0,
+            avgMovingSpeedMps = if (moving > 0L) distance * 1000 / moving else 0.0,
+            maxSpeedMps = maxSpeed,
+            checkpointAtMs = last.wallMs.coerceAtLeast(ride.startedAtMs),
+            checkpointLapMaxSpeedMps = maxSpeed,
+        )
+        persist(saved, emptyList(), normalized)
+        return saved
+    }
+
+    private fun RideEntity.withResult(result: RideResult) = copy(
+        distanceM = result.distanceM,
+        elapsedMs = result.elapsedMs,
+        movingMs = result.movingMs,
+        ascentM = result.ascentM,
+        descentM = result.descentM,
+        avgSpeedMps = result.avgSpeedMps,
+        maxSpeedMps = result.maxSpeedMps,
+        avgMovingSpeedMps = result.avgMovingSpeedMps,
+        caloriesKcal = result.caloriesKcal,
+    )
+
+    private fun RideEntity.toResult(laps: List<LapEntity>) = RideResult(
+        distanceM, elapsedMs, movingMs, ascentM, descentM, avgSpeedMps, maxSpeedMps, avgMovingSpeedMps,
+        caloriesKcal,
+        laps.map { LapRecord(it.lapIndex, it.distanceM, it.durationMs, it.avgSpeedMps, it.maxSpeedMps) },
+    )
+
+    private fun reportError(message: String, error: Exception) {
+        android.util.Log.w(TAG, message, error)
+        _state.update { it.copy(recordingError = message) }
     }
 }

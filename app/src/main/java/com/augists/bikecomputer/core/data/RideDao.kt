@@ -52,7 +52,7 @@ interface RideDao {
     fun observeLaps(id: String): Flow<List<LapEntity>>
 
     /** 上次异常结束、还没写结束时间的骑行，用于启动时恢复。 */
-    @Query("SELECT * FROM rides WHERE endedAtMs = 0 ORDER BY startedAtMs DESC")
+    @Query("SELECT * FROM rides WHERE finished = 0 AND endedAtMs = 0 ORDER BY startedAtMs DESC")
     suspend fun danglingRides(): List<RideEntity>
 
     @Query("DELETE FROM track_points WHERE rideId = :id")
