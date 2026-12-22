@@ -74,7 +74,17 @@ class HudScreenshotTest {
         activity.finish()
     }
 
-    private val gpsReady = GpsStatus(satellites = 12, usedInFix = 9, hasFix = true)
+    private val gpsReady = GpsStatus(
+        satellites = 12,
+        usedInFix = 9,
+        bestAccuracyM = 4f,
+        hasFix = true,
+        permissionGranted = true,
+        providerEnabled = true,
+        lastFixWallMs = 1_700_000_000_000L,
+        nowWallMs = 1_700_000_000_500L,
+        bestCn0DbHz = 38f,
+    )
 
     private val runningSnapshot = RideSnapshot(
         distanceM = 12_480.0,

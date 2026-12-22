@@ -1,356 +1,90 @@
 # 02 · 技术方案
 
-## 1. 技术栈
+对应 [20e8634](https://github.com/Augists/bike-computer/commit/20e8634)。功能范围与待验收项目见[产品进度](01-product-plan.md)。最初的方案比较、地图选型与上架清单可在[旧版设计文档](https://github.com/Augists/bike-computer/blob/20e8634/docs/02-tech-design.md)中查阅。
 
-| 层 | 选型 | 说明 |
+## 工程与数据流
+
+单个 Android 应用模块，Kotlin、协程和 Flow，UI 使用 Jetpack Compose、Material 3 和 Navigation Compose。最低 API 26，编译与目标 API 35。构建参数与签名条件见 [app/build.gradle.kts](../app/build.gradle.kts)。
+
+```text
+AndroidLocationSource ── 定位 ───┐
+AndroidBarometerSource ─ 气压 ───┼→ RecordingController → RideRecorder
+BleSensorManager ─────── 外设 ───┘          ├→ RouteTracker → 转向与偏航提示
+                                           ├→ UiRideState → 骑行界面和通知
+                                           └→ Room → 历史、统计、导出
+```
+
+- [RecordingService](../app/src/main/java/com/augists/bikecomputer/service/RecordingService.kt) 承载前台记录、常驻通知和唤醒锁。[RecordingController](../app/src/main/java/com/augists/bikecomputer/service/RecordingController.kt) 管理会话、定位预览、传感器、路线、语音、保存与恢复。
+- [RideRecorder](../app/src/main/java/com/augists/bikecomputer/core/recorder/RideRecorder.kt) 接收单调时钟时间、定位和轮速，计算距离、用时、移动时间、计圈、坡度和能量估算。起始日期与轨迹时间戳另外保留系统时间。
+- [SettingsRepository](../app/src/main/java/com/augists/bikecomputer/core/prefs/SettingsRepository.kt) 使用 Preferences DataStore，保存单位、主题、表盘字段、车辆、轮周长、心率参数、导航收藏及最近连接的外设。
+
+## 记录与恢复
+
+### 定位和轮速
+
+[AndroidLocationSource](../app/src/main/java/com/augists/bikecomputer/core/location/AndroidLocationSource.kt) 使用 Android `LocationManager` 和 GNSS 状态回调。常规请求间隔 1 秒，省电模式 2 秒，实际频率受设备影响。
+
+| 判断位置 | 默认条件 | 后果 |
 |---|---|---|
-| 语言 | Kotlin 2.x | 协程 + Flow |
-| UI | Jetpack Compose + Material3 | 表盘用 Compose，1Hz 刷新完全够 |
-| 导航 | Navigation-Compose | 页面少，不需要复杂路由 |
-| 持久化 | Room | 活动/轨迹/分段 |
-| 设置 | DataStore (Proto/Preferences) | 轻量键值 |
-| 定位 | FusedLocationProvider + GnssStatus | 抽象成接口，可换 raw GNSS |
-| 地图 | **MapLibre Native Android** | BSD 协议，可深度定制，支持离线 |
-| GPX 解析 | XmlPullParser | 不引第三方，几十行够用 |
-| 语音 | 系统 `TextToSpeech` | 离线引擎可用性差异大，需降级方案 |
-| 依赖注入 | 手动构造（暂不引 Hilt） | 小项目别过度设计 |
-| minSdk / targetSdk | 26 / 35 | Android 8 起，覆盖面够 |
+| 定位来源 | GPS 来源且水平精度数值 ≤ 60 米 | 可更新 GPS 已定位状态。其他来源或更差的点只提供粗略位置 |
+| 记录器 | 水平精度数值 ≤ 20 米，经纬度有限 | 进入速度和轨迹处理。即使界面已显示定位成功，也可能暂时没有合格轨迹点 |
+| GPS 里程 | 相邻点间距 0.5 至 200 米 | 使用 Haversine 距离，范围外的单步不累计 |
+| 轮速补距 | 近 3 秒无有效 GPS 点，有新鲜轮速 | 按速度积分，单步最多 3 秒。GPS 恢复时只计入相邻定位位移超出已补里程的部分 |
 
----
+速度按最近 3 个样本平均。自动暂停默认低于 0.83 m/s 持续 5 秒，自动恢复默认高于 1.39 m/s 持续 3 秒。手动暂停只能手动恢复。暂停期间不生成新轨迹点，恢复后首点标记新分段。总用时包含暂停，移动时间只在记录状态累计。默认参数见 [RideConfig](../app/src/main/java/com/augists/bikecomputer/core/recorder/RideConfig.kt)。
 
-## 2. 工程结构
+### 海拔和爬升
 
-起步 **单 module 按 feature 分包**，M2 之后如果编译变慢再拆 module。
+有气压读数时，[BarometerAltimeter](../app/src/main/java/com/augists/bikecomputer/core/location/BarometerAltimeter.kt) 用合格 GPS 海拔校准气压高度。没有气压读数时沿用 GPS 海拔。三种显示值有不同用途。
 
-```
-app/
-├── core/
-│   ├── model/          RideSession, TrackPoint, Lap, Maneuver...
-│   ├── location/       LocationSource, GnssMonitor
-│   ├── geo/            距离、方位角、坐标转换(WGS84/GCJ02)、折线投影
-│   ├── data/           Room DAO/Entity、DataStore、仓库
-│   └── format/         单位换算、速度/距离/时间格式化
-├── feature/
-│   ├── record/         RecordingService、状态机、表盘 UI
-│   ├── history/        列表、详情、图表
-│   ├── navigation/     路线导入、跟随、偏航检测
-│   ├── map/            MapLibre 封装、离线区域管理
-│   └── settings/       设置页
-└── provider/
-    ├── tiles/          cn: 天地图 / global: Protomaps
-    └── routing/        v1 空实现，v1.1 接在线路由
-```
+- **实骑累计爬升和下降**由 [ElevationTracker](../app/src/main/java/com/augists/bikecomputer/core/recorder/ElevationTracker.kt) 先取 5 点中值，再按行进距离做两级低通平滑，每级尺度 45 米。累计变化达到 6 米才确认坡向，之后持续跟踪峰谷。暂停、超大位移或超过 20 秒的定位间隔会重建基线，保留累计量。短坡可能低估，已完成记录不自动重算。
+- **表盘坡度**使用最近 100 米范围内的平滑海拔差和距离，跨度不足 10 米时返回零。
+- **路线预计爬升**来自路线文件的海拔序列。[Route](../app/src/main/java/com/augists/bikecomputer/core/route/Route.kt) 按 3 米高差累计，[RouteTracker](../app/src/main/java/com/augists/bikecomputer/core/route/RouteTracker.kt) 从当前位置的投影点估算剩余爬升。规划值与实骑值可能不同。
 
----
+### 存储与分段
 
-## 3. 骑行状态机
+[AppDatabase](../app/src/main/java/com/augists/bikecomputer/core/data/AppDatabase.kt) 使用 Room 2.6.1，数据库结构版本为 4，文件名 `bikecomputer.db`。实体见 [Entities.kt](../app/src/main/java/com/augists/bikecomputer/core/data/Entities.kt)，查询见 [RideDao.kt](../app/src/main/java/com/augists/bikecomputer/core/data/RideDao.kt)。
 
-`RecordingService` 是唯一状态持有者，UI 只观察 `StateFlow`。
-
-```
-Idle ──开始──→ Acquiring ──首点稳定──→ Recording ⇄ Paused
-                    │                      │
-                    └──超时──→ Idle        └──结束──→ Finishing ──→ Idle
-```
-
-规则：
-
-- **Acquiring**：需要 `accuracy < 30m` 且连续 3 个有效点才进入 Recording，避免起点漂移。
-- **自动暂停**：速度 < 3 km/h 持续 5s → Paused；速度 > 5 km/h 持续 3s → Recording。**必须做滞回**，否则红灯口会反复跳。
-- **恢复**：Service 启动时查 `status = RECORDING` 的会话 → 弹「发现未结束的骑行，是否继续？」
-
----
-
-## 4. 数据模型
-
-```sql
-CREATE TABLE ride_session (
-  id               TEXT PRIMARY KEY,
-  started_at       INTEGER NOT NULL,        -- epoch ms
-  ended_at         INTEGER,
-  status           TEXT NOT NULL,           -- RECORDING / PAUSED / FINISHED / RECOVERED
-  distance_m       REAL NOT NULL DEFAULT 0,
-  moving_time_ms   INTEGER NOT NULL DEFAULT 0,
-  elapsed_time_ms  INTEGER NOT NULL DEFAULT 0,
-  ascent_m         REAL, descent_m REAL,
-  avg_speed        REAL, max_speed REAL, avg_moving_speed REAL,
-  calories         REAL,
-  route_id         TEXT,                    -- 若为路线跟随
-  name             TEXT
-);
-
-CREATE TABLE track_point (
-  id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  session_id   TEXT NOT NULL,
-  seq          INTEGER NOT NULL,
-  ts           INTEGER NOT NULL,            -- 墙钟时间，用于导出
-  elapsed_ms   INTEGER NOT NULL,            -- 单调钟，用于时长计算
-  lat REAL, lon REAL,
-  altitude     REAL,
-  speed        REAL,                        -- m/s
-  bearing      REAL,
-  accuracy     REAL,
-  pressure     REAL,
-  hr INTEGER, cadence INTEGER, power INTEGER -- 预留，v1 恒为 NULL
-);
-CREATE INDEX idx_tp_session ON track_point(session_id, seq);
-
-CREATE TABLE lap (
-  id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  session_id   TEXT NOT NULL,
-  lap_index    INTEGER NOT NULL,
-  start_seq    INTEGER, end_seq INTEGER,
-  distance_m   REAL, duration_ms INTEGER,
-  avg_speed    REAL, max_speed REAL, ascent_m REAL
-);
-
-CREATE TABLE route (                        -- 导入的 GPX 路线
-  id TEXT PRIMARY KEY, name TEXT,
-  distance_m REAL, ascent_m REAL,
-  created_at INTEGER
-);
-CREATE TABLE route_point (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  route_id TEXT NOT NULL, seq INTEGER NOT NULL,
-  lat REAL NOT NULL, lon REAL NOT NULL, elevation REAL
-);
-```
-
-**写入策略**：轨迹点先攒在内存（10 个点或 5 秒），批量事务落库。1Hz × 5 小时 ≈ 1.8 万点，SQLite 毫无压力。
-
----
-
-## 5. 关键实现
-
-### 5.1 定位与运动数据
-
-- 主用 `FusedLocationProviderClient`：`PRIORITY_HIGH_ACCURACY`、`interval = 1000ms`、`minUpdateDistance = 0`。Fused 会融合 GNSS 与传感器，速度和方位比裸 GPS 平滑且省电。
-- 抽象 `LocationSource` 接口，必要时切 `LocationManager` + `GPS_PROVIDER` 强制 1Hz（部分机型 Fused 会降频）。
-- **速度**优先取 `Location.hasSpeed()` 的 Doppler 速度，比位置差分准得多。
-- **海拔**：气压计（`TYPE_PRESSURE`）短时精度远优于 GPS 海拔，但要处理天气漂移——用 GPS 海拔做慢速基准校正，气压计做快速变化。
-- **坡度**：50m 窗口内的高度差 ÷ 水平距离，1~2 秒指数平滑。
-- **距离**：Haversine 累加，`accuracy > 20m` 的点丢弃；速度 < 0.5 m/s 时不累加（防静止漂移）。
-- **计时**：`SystemClock.elapsedRealtime()`，避免用户改时间 / 时区切换 / NTP 校时污染时长。
-- **信号格**：`GnssStatus.Callback` 拿卫星数和平均信噪比，映射成 4 格。
-
-### 5.2 后台保活（最大的坑）
-
-- `ForegroundService` + `foregroundServiceType = location`。
-- **Android 14+ 硬性要求**：声明 `FOREGROUND_SERVICE_LOCATION` 权限，且只能从可见界面启动（用户点「开始」）。
-- `PARTIAL_WAKE_LOCK` 保 CPU 不休眠；屏幕常亮只在表盘页可见时开（`FLAG_KEEP_SCREEN_ON`）。
-- **电池优化白名单引导**：设置页放一个"后台运行设置"入口，一键跳转系统页面。国内 ROM（小米/华为/OPPO/vivo）需要单独文案引导（自启动、后台运行、省电策略），这是国内码表类 app 的必修课。
-- 进程死亡恢复：见 §3。
-
-### 5.3 表盘渲染
-
-- 高频状态收敛成**单个** `RideUiState`，`StateFlow` 每秒 emit 一次。
-- 数字用**等宽字体**（`FontFamily.Monospace`），否则 8→9 时整行抖动。
-- 只让变化的 `Text` 重组：字段级 `derivedStateOf` + 固定布局尺寸。
-- 配色：白天 `#000000` 底 + `#FFFFFF`/`#00E5FF` 数字；夜间底不变，数字降亮度转琥珀色 `#FFB300`。
-- 布局编辑器：宫格模板（1/2/4/6/9）+ 点击格子选字段，不做自由拖拽（过度设计）。
-
-### 5.4 地图
-
-- **MapLibre Native Android**，`MapView` 嵌入 Compose（`AndroidView`）。
-- 瓦片源用 `MapProvider` 抽象：
-  - `cn` flavor：**天地图** WMTS 栅格瓦片（有审图号，免费 key，需署名 + 配额限制）
-  - `global` flavor：Protomaps / OSM 派生瓦片
-- MapLibre style JSON 的 `raster` source 直接吃 `{z}/{x}/{y}` URL 模板，天地图 WMTS 的完整 query URL 可以塞进去。
-- **离线下载**：`OfflineManager` 按区域 bbox 下载，进度用 `Flow` 回传；下载管理页显示已下载区域、占用空间、删除。
-- 轨迹绘制：`LineLayer` + GeoJSON source；轨迹点多时先 Douglas-Peucker 抽稀再喂给地图。
-- 坐标系：MapLibre/OSM/天地图都是 WGS-84 系（CGCS2000 与 WGS-84 差在厘米级），**GPS 可以直接用**；如果将来接高德/腾讯路由，返回的 GCJ-02 坐标必须转换后再画。
-
-### 5.5 路线跟随与导航（v1 范围）
-
-1. **导入**：`ACTION_OPEN_DOCUMENT` 选 GPX → `XmlPullParser` 解析 `trkpt` / `rtept` → 存 `route` / `route_point`。
-2. **投影**：当前点对折线做最近段投影，得到 `(沿线距离, 垂直偏航距离)`。
-3. **偏航检测**：偏航 > 40m 且持续 10s → 提示「偏离路线」。v1 只提示不回算；v1.1 接路由后自动重算。
-4. **剩余信息**：总长 − 沿线距离 = 剩余距离；剩余爬升对后续点做累计。
-5. **转向提示（几何推导版）**：沿线滑动窗口算航向变化，> 30° 记为转向点，提前 150/80/30m 触发提示。精度不如专业路由的 maneuver，但配合 GPX 足够用。
-6. **地图页常驻**：跟随时地图页是默认页，顶部一条窄导航条。
-
-### 5.6 导出
-
-- **GPX 1.1**：`trkpt` + `<ele>` + `<time>` + `<extensions>`（心率/踏频/功率，预留）。Strava 直接认。
-- **TCX**：带 `Lap` 结构，Strava 也认，用于保留分段。
-- **FIT**：最通用但 Garmin 只提供 C SDK，需要 JNI，**放到 v2**。
-- 分享：`FileProvider` + `ACTION_SEND`，不申请存储权限。
-
-### 5.7 省电
-
-现实预期：GPS + 屏幕常亮 + 地图渲染 ≈ **10~15% / 小时**。
-
-| 手段 | 收益 |
+| 表 | 关键内容 |
 |---|---|
-| 屏幕亮度降一档 / 允许自动熄屏但保持记录 | 最大 |
-| 跟随时不使用地图页则暂停渲染 | 大 |
-| 定位降到 1Hz 以下（可配 2s） | 中 |
-| 关掉不用的传感器轮询 | 小 |
+| `rides` | 骑行 ID、名称、时间、累计统计、完成状态、保存时间与未结束圈的峰值 |
+| `track_points` | 按骑行 ID 和序号记录位置、海拔、精度、速度、时间、心率、踏频和 `startsSegment` |
+| `laps` | 各圈的时间、距离和速度 |
+| `routes` | 路线 ID、名称、预计距离和爬升、创建时间、点序列及跟随状态 |
 
-做一档「省电模式」开关，一键降采样 + 关地图渲染 + 屏幕 30 秒熄。
+迁移 1→2 增加路线，2→3 增加心率和踏频，3→4 增加恢复字段与轨迹分段。约每 4 秒、积累 15 个点或收到保存请求时触发检查点。异常中断后可以沿用原骑行 ID 续骑。上次保存之后尚未落库的数据可能丢失。恢复时重建位置基准，地图和导出使用分段标记，避免跨中断连线。
 
----
+## 路线与导航
 
-## 6. 为未来预留的抽象
+1. GPX 导入使用 DOM 读取轨迹点或路线点。`RouteCodec` 以二进制保存经纬度和海拔，每点 3 个 Double。历史转存和在线规划生成的路线也写入 `routes`。
+2. 切换跟随时，`setActiveRoute` 用一条 SQL 更新选中项和旧选中项。目标不存在时保留原选择。重命名只更新名称。`RouteEntity.equals` 比较名称、跟随状态等字段及点数组内容，避免 Compose 因 ID 相同漏掉刷新。
+3. 开骑时载入当前选中路线。`RouteTracker` 将位置投影到附近路线段，计算进度、剩余里程和偏航距离。转向提示来自路线几何，可通过系统 TTS 播报。
+4. 高德 Web 服务负责地点搜索与在线骑行规划。搜索结果转换为 WGS-84，处理缺失和重复的地点编号。配置路由服务时，默认偏离 60 米持续 10 秒可触发重算，冷却 30 秒。直线兜底只指示方向。
+5. [BaseMap](../app/src/main/java/com/augists/bikecomputer/ui/map/BaseMap.kt) 通过 MapLibre 显示天地图标准或卫星底图，用 GeoJSON 叠加轨迹与路线。地图生命周期跟随页面，详情支持手势和全览。尚未实现区域离线下载。
 
-```kotlin
-interface MapProvider {
-    fun styleJson(): String
-    fun attribution(): String        // 审图号 / 版权署名，必须展示
-    suspend fun downloadRegion(bbox: BoundingBox): Flow<DownloadProgress>
-}
+## BLE 与导出
 
-interface RouteProvider {            // v1.1 才实现
-    suspend fun plan(from: LatLng, to: LatLng, profile: BikeProfile): Route
-    suspend fun reroute(current: LatLng, route: Route): Route
-}
+当前 [BLE 模块](../app/src/main/java/com/augists/bikecomputer/core/ble) 使用单个 GATT 连接。`GattSubscriptionQueue` 串行写入订阅描述符并等待回调。连接成功、已订阅和收到有效读数分别处理。速度和踏频各自 5 秒过期，心率 12 秒过期，按单调时钟判断。收到有效读数后才保存设备供下次连接。
 
-interface SensorSource {             // v2 才实现
-    val readings: Flow<SensorReading>
-    suspend fun connect(device: BleDevice); suspend fun disconnect()
-}
+心率与踏频随轨迹点落库。仅有外设数据时可显示实时值，尚无独立传感器时间序列表。详见[外设规划](01-product-plan.md#8-骑行外设接入规划)。
 
-interface LocationSource {
-    val locations: Flow<LocationFix>
-    suspend fun start(); suspend fun stop()
-}
-```
+[导出模块](../app/src/main/java/com/augists/bikecomputer/core/export) 支持 GPX、保留计圈的 TCX 和分享海报。ZIP 逐条读取已完成骑行，写入 `gpx/`、`rides.csv` 和 `README.txt`。分享前注意文件可能包含精确位置和传感器数据。
 
-> 原则：**接口现在就定，实现能少写就少写。** 这样 v1.1 接在线路由、v2 接 BLE 时不用改核心。
+## 权限与构建
 
----
+- [Manifest](../app/src/main/AndroidManifest.xml) 声明位置、定位前台服务、通知、唤醒锁、联网和蓝牙权限。GPS 是必需硬件，BLE 可选。Android 12 起扫描和连接使用附近设备权限，旧系统另需定位授权。
+- 地图和在线规划的密钥从本地配置或环境变量写入 `BuildConfig`。避免提交本机配置，分发前检查服务端密钥使用限制。打包进应用的值可能被提取。
+- Debug 和 Release 使用不同包名。Release 启用 R8 和资源压缩，签名取决于本机配置。命令见[构建与安装](../README.md#本地构建与安装)。
 
-## 7. 权限清单
+## 回归测试
 
-| 权限 | 用途 | 申请时机 |
+| 改动 | 自动化检查 | 真机复核 |
 |---|---|---|
-| `ACCESS_FINE_LOCATION` / `COARSE` | 记录、导航 | 点「开始骑行」前，先弹自建说明页再请求 |
-| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_LOCATION` | 息屏继续记录 | 随定位一起（14+ 必须声明 type） |
-| `POST_NOTIFICATIONS`（13+） | 常驻通知控制 | 开始骑行时 |
-| `WAKE_LOCK` | 保 CPU | 无需运行时申请 |
-| `INTERNET` | 在线瓦片 | 首次启动 |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 后台存活 | 设置页引导，不强制 |
-| `BLUETOOTH_SCAN` / `CONNECT`（12+） | 传感器 | **v2 再加** |
-| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | BLE 前台服务 | **v2 再加** |
+| 路线状态与改名 | `RideDaoTest`、`RouteScreenTest` | 选中 A、切换 B、改名、取消、返回首页再进列表 |
+| 暂停与里程 | `RideRecorderTest`、`SensorSpeedTest` | 手动暂停后移动、恢复、检查轨迹分段和峰值。另测轮速与 GPS 交接 |
+| 传感器 | `BleSensorStateTest`、`GattSubscriptionQueueTest` | 等待首包、单项停发、恢复、断开重连 |
+| 历史与统计 | `RideDaoTest`、`WeeklyStatsTest` | 有定位与纯轮速记录混合，检查筛选、单位切换和详情返回 |
+| 搜索与收藏 | `AmapParserTest`、`NavPrefsCodecTest` | 改写搜索词，检查同名异地收藏 |
+| 显示与定位 | `HudScreenshotTest`、`AndroidLocationSourceTest` | 日夜、锁屏、权限、关开定位与室外搜星 |
 
----
-
-## 8. 合规与上架
-
-### 国内商店（日历时间，尽早启动）
-
-1. **软件著作权**（软著）—— 绝大多数国内商店要求，申请周期约 1~2 个月。
-2. **App 备案** —— 工信部要求，需要主体 + 域名/服务器。
-3. **隐私政策 + 权限说明** —— 首次启动先弹说明，用户同意前**不得初始化任何 SDK**（地图 SDK 尤其敏感）。
-4. **地图审图号** —— 使用天地图等有资质服务，在「关于」页展示审图号与署名。
-5. 公园/景区禁止骑行区域的提示（可选，稳妥起见）。
-
-### Google Play
-
-1. **后台定位声明**：填写表单 + 录制一段演示视频说明用途。
-2. **Data Safety** 表单。
-3. 隐私政策 URL（必须有公网可访问页面）。
-4. `targetSdk` 跟随最新要求。
-
-### 双 flavor
-
-```kotlin
-productFlavors {
-    create("cn")     { /* 天地图瓦片、国内合规、不上架 Play */ }
-    create("global") { /* Protomaps 瓦片、Play 上架 */ }
-}
-```
-
-一套业务代码，只切 `MapProvider` 实现。
-
----
-
-## 9. 风险与对策
-
-| 风险 | 影响 | 对策 |
-|---|---|---|
-| 国内 ROM 后台杀进程 | 记录中断，最致命 | 前台服务 + 白名单引导 + 每个轨迹点及时落库 + 恢复机制 |
-| 手机 GPS 在林道/高楼间精度差 | 轨迹锯齿、距离虚高 | 精度过滤 + 速度门限 + 平滑；产品上明确"不如专业码表" |
-| 夏天暴晒 + 常亮 + GPS 过热 | 降频、耗电剧增 | 省电模式、亮度自降、温度提示 |
-| 天地图配额/署名要求 | 上架风险 | 提前申请商用配额，署名与审图号写进「关于」页 |
-| 国内商店审核（备案/软著） | 无法按期上架 | **现在就启动办理**，与开发并行 |
-| MapLibre 离线包体积 | 用户存储占用 | 按城市下载 + 空间管理页 + 可只下路线走廊（v1.1） |
-| 语音 TTS 中文离线引擎缺失 | 导航无语音 | 降级为提示音 + 屏幕箭头 |
-
----
-
-## 10. 路线模块（已实现）
-
-不依赖地图 SDK 的"路线跟随"落地方式：
-
-```
-GPX 文件
-  → GpxParser（DOM 解析 trkpt/rtept，XXE 防护）
-  → RouteCodec（二进制序列化，3 double/点）
-  → Room routes 表（BLOB 存点，active 标记当前跟随路线）
-  → RouteTracker（局部等距投影 + 逐段最近点投影）
-  → UiRideState.routeProgress（剩余距离/剩余爬升/偏航/完成度）
-  → 表盘第三页 RoutePage + Canvas 缩略路线
-```
-
-关键取舍：
-
-- **DOM 而不是 XmlPullParser**：GPX 文件不大，DOM 能在 JVM 上跑单元测试。
-- **二进制 BLOB 而不是建点表**：路线总是整条加载，不按点查询；
-  5000 个点 120 KB，比 JSON 省一半以上，还不用引 JSON 库。
-- **局部平面投影**：200 km 以内误差可忽略，比逐点 Haversine 快得多，
-  1 Hz 下 5000 段的全量搜索也只要微秒级。
-- **剩余爬升从投影点插值起算**：否则快到终点时会把已骑过的爬坡又算一遍。
-
-数据库版本从 1 升到 2，走 `MIGRATION_1_2` 建表，**不清空已有骑行记录**。
-
----
-
-## 11. 地图模块（已实现）
-
-### 选型过程
-
-国内的实际情况决定了不能用 OSM 系瓦片：实测设备访问 `tile.openstreetmap.org`
-100% 丢包。最终选了**天地图**，原因是它和我们「MapLibre 自渲染 + 可插拔瓦片源」
-的架构天然契合：
-
-- 天地图提供标准 WMTS **栅格瓦片**，可以直接作为 MapLibre 的 raster source
-- 有审图号，合规路径清晰
-- 栅格瓦片离线就是下载图片，简单可控
-- 以后要换高德/四维图新，只改 `TiandituStyle` 一个文件
-
-没选高德 SDK 的原因：它确实提供现成的骑行路径规划，但会把界面绑死在闭源 AAR 上，
-导航 UI 改不动，而我们已经自己做了一套路线渲染和转向提示。
-
-### 关键实现
-
-```
-local.properties (gitignored)
-  → build.gradle.kts 读出 tianditu.tk
-  → BuildConfig.TIANDITU_TK（源码里没有明文）
-  → TiandituStyle.build() 生成样式 JSON
-  → MapLibre setStyle()
-```
-
-- **两层瓦片**：`vec_w` 底图 + `cva_w` 注记，少一层地图上就没有文字
-- **叠加层用 GeoJSON 字符串**直接喂给 `GeoJsonSource`，不额外引 geojson 依赖
-- **view 生命周期**手动桥接到 MapLibre `MapView`（onStart/onResume/onPause/onStop/onDestroy）
-- **详情页的地图禁用手势**：它嵌在可滚动页面里，允许拖动会和页面滚动打架
-
-### 踩过的坑
-
-| 坑 | 现象 | 解决 |
-|---|---|---|
-| MapLibre 13.x 不兼容 | `metadata is 2.2.0, expected 2.0.0` | 降到 11.13.5（Kotlin 2.0 编译的版本） |
-| 浏览器端 key 不能用 | HTTP 418 / `权限类型错误 301012` | 改用**服务端**类型 key |
-| key 解析带前缀 | URL 里 tk 变成 `tianditu.tk=xxx` | `substringAfter("=")` 而不是 `"= "` |
-| 包体暴涨 | 加地图后 10 MB → 61 MB | `abiFilters` 只保留 arm64/armv7，降到 33 MB |
-
-### 还没做的
-
-**离线地图**：MapLibre 的 `OfflineManager` 要求样式托管在 URL 上，
-而我们的样式是内联 JSON。要做离线需要改走「自定义协议 + 本地瓦片服务」，
-或者在应用内起一个本地 HTTP 服务做写穿缓存（还要处理 Android 的明文流量限制）。
-这是一块独立的工作，暂未实现。
-
-
+自动化测试使用示例数据。表中的真机复核项目是建议场景，已验证范围见[产品进度](01-product-plan.md#7-实现进度)。

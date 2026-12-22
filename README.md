@@ -1,216 +1,88 @@
 # Bike Computer · 自行车码表
 
-> 把 Android 手机变成一块**只管骑车**的码表。
+用 Android 手机记录骑行、跟随路线、回看轨迹。无需注册，骑行数据保存在本机。没有网络也能记录 GPS 轨迹、跟随已保存的路线。
 
----
+**当前为自测版** · Android 8.0 及以上 · ARM 手机 · Kotlin + Jetpack Compose
 
-## 设计原则
+工程版本号为 `1.0.0`。截至 [20e8634](https://github.com/Augists/bike-computer/commit/20e8634)，仓库没有发布标签。需要安装时请参考[本地构建与安装](#本地构建与安装)。
 
-1. **开机即骑** —— 打开 app、搜星、开始记录，3 秒内完成。不登录、不选训练计划、不看首页推荐。
-2. **零网可用** —— 没有网络也能完整记录、看地图、跟路线。联网只是加分项，不是前提。
-3. **不做比做的重要** —— 无社交、无排行榜、无广告、无账号、无训练计划。
+| 准备出发 | 日间表盘 | 夜间琥珀 | 两格大字 |
+|:---:|:---:|:---:|:---:|
+| ![出发前的 GPS 状态和功能入口](docs/screenshots/01-idle.png) | ![骑行中的速度和四格数据](docs/screenshots/02-recording.png) | ![夜间骑行](docs/screenshots/15-recording-night.png) | ![自定义两格表盘](docs/screenshots/18-recording-compact-custom.png) |
 
----
+## 最近更新
 
-## 已确定的决策
+- **路线管理**可直接重命名。点「设为跟随」或「取消跟随」，列表立即更新。跟随中的路线改名后，首页同步显示新名称。
+- **暂停和恢复**期间不再把暂停时的定位点写入轨迹，恢复后另起一段。暂停时的轮速不会更新最高速度。GPS 恢复后只补计轮速尚未覆盖的距离。
+- **历史筛选**按实际轨迹点判断「有轨迹」，从详情返回后保留搜索词和筛选条件。英制距离筛选按英里计算。
+- **目的地搜索**清空或改写搜索词后，旧结果不会重新覆盖列表。收藏地点同时核对经纬度，减少同名地点误匹配。
+- **累计爬升**改用按距离平滑的海拔数据，减少短时波动造成的虚高。历史记录保留原值，短坡仍可能低估。
 
-| 决策点 | 结论 | 原因 |
-|---|---|---|
-| 目标平台 | Android 原生（Kotlin + Jetpack Compose） | 前台服务、定位、后续 BLE，原生最稳 |
-| 骑行地区 | **以中国大陆为主**，兼顾海外 | 决定瓦片源、路由服务与合规路线 |
-| 地图方案 | MapLibre 渲染 + **可插拔瓦片源** | 一套 UI 代码支撑国内/海外双上架 |
-| 导航范围 | **v1 只做 GPX 路线跟随**；在线目的地规划后置 | 先让核心闭环完全离线可用 |
-| 离线地图 | **按城市/区域手动下载** | 存储可控、实现简单 |
-| 外设传感器 | 先支持标准 BLE 心率与速度/踏频，再扩展多设备和功率 | 复用现有的扫描、显示、记录和导出链路 |
-| 数据归属 | **纯本地，手动导出 GPX/TCX** | 零账号、零云依赖，数据属于自己 |
-| 发布路径 | 自测 → Google Play + 国内商店 | 需提前准备软著、App 备案（日历时间，尽早启动） |
+## 从出发到复盘
 
----
-
-## 版本范围速览
-
-| 版本 | 内容 | 状态 |
-|---|---|---|
-| **v1.0** | 记录核心 + 可配置表盘 + 历史/详情 + 离线地图 + GPX 路线跟随 + 导出 | 规划完成 |
-| **v1.1** | 目的地搜索 + 在线路由 + 转向语音播报 + 统计报表 | 规划中 |
-| **后续** | Apple Watch 心率兼容、多 BLE 外设同时连接、功率计、离线路由和多车管理 | 外设已分阶段规划 |
-
----
-
-## 文档
-
-- **[01 产品规划](docs/01-product-plan.md)** —— 功能分层、界面与交互、里程碑、验收标准
-- **[02 技术方案](docs/02-tech-design.md)** —— 架构、数据模型、关键实现、权限与合规
-
----
-
-## 当前进度
-
-**v1.0.0 · 公开发布就绪**（Alpine Precision 瑞士精密仪器风 + 夜间琥珀模式，Debug/Release R8 混淆与 Lint 全部通过）
-
-已实现：
-
-- 骑行记录核心：1 Hz GPS 采集（省电模式降为 2s）、距离、速度、移动时间、爬升、坡度、卡路里
-- 自动暂停 / 自动恢复（带滞回，手动暂停不会被自动恢复）
-- 计圈：手动计圈 + 按距离自动计圈 + **音量键盲操计圈** + 3.5 秒计圈回执横幅
-- 前台服务（Android 14+ 权限安全兜底 + `PARTIAL_WAKE_LOCK`）+ 通知栏控制（暂停 / 计圈 / 结束，支持英制单位）
-- 进程被杀后自动恢复上次骑行 + 后台保活/电池优化体检入口
-- 表盘：4 页切换（表盘 / 交互地图 / 详情 / 路线）、大字号等宽数字、日间/夜间琥珀双模式、实时时间与低电量预警、锁屏防误触与返回键防误退
-- 历史列表（带迷你轨迹缩略图）+ 详情（交互地图轨迹、速度/海拔双曲线、分段、心率/踏频统计、重命名、删除）
-- **骑行统计**：本周 / 本月 / 全部的距离、时间、爬升、次数，以及个人最佳
-- **GPX 路线导入与跟随**：导入路线、列表预览、切换/取消跟随、删除确认；实时显示剩余距离、剩余爬升、偏航距离和完成度
-- **目的地导航**：搜索地点 → 高德 Web 服务规划自行车路线 → 交互路线预览 → 开始骑行；偏航超过 60 米持续 10 秒会自动重新规划
-- **转向提示**：从路线几何推导转弯点，主表盘顶部常驻「前方 150 m 右转」条 + 系统 TTS 语音播报
-- **定位状态说人话**：没权限 / 系统定位关闭 / 正在搜星 / 只有粗略定位 / 信号中断，各自给出可点的下一步，并显示真实卫星数与信噪比
-- **BLE 传感器**支持单个标准速度/踏频（CSC）或心率设备，设置页扫描在 15 秒后自动停止。GPS 收不到信号时，已连接的轮速计可继续记录速度与距离。Apple Watch 心率播发兼容、多设备同时连接和功率计见 [骑行外设接入规划](docs/01-product-plan.md#8-骑行外设接入规划)。
-- **多格式导出与分享**：单条骑行支持 **GPX 1.1**、**TCX（保留分段 Lap）** 以及一键生成 **1080×1440 瑞士风骑行海报（日/夜双主题）**；设置页支持全量 ZIP 备份（GPX + CSV + README）
-- **离线兜底导航**：没网络时按直线方向生成路线（带「直线导航」标记），至少能看方向与剩余距离
-- **上架合规准备**：设置页内置天地图审图号与数据署名、完整隐私政策与权限说明正文
-- 设置：日/夜显示模式、英制单位（全链路同步）、体重、自动暂停、屏幕常亮、省电模式、音量键计圈、语音提示、自动计圈
-
-尚未实现：沿道路的离线路由（需接入 BRouter 路网数据）。见 [路线图](docs/01-product-plan.md#5-里程碑与验收标准)。
-
----
-
-## 界面
-
-> 以下截图由 `HudScreenshotTest` 在 JVM 上用 Robolectric 真实渲染 Compose 生成，
-> 与真机渲染路径一致；跑 `./gradlew :app:testDebugUnitTest` 会重新产出到 `app/build/screenshots/`。
-
-| 准备出发 | 骑行中 |
+| 想做什么 | 操作 |
 |---|---|
-| <img src="docs/screenshots/01-idle.png" width="260"> | <img src="docs/screenshots/02-recording.png" width="260"> |
+| 开始记录 | 打开系统定位，授予精确位置权限，等 GPS 就绪后点「开始骑行」。只收到粗略定位时，地图可以显示大致位置，轨迹暂时没有点。 |
+| 调整表盘 | 在「设置」选择日间或夜间、两格或四格。速度固定主显，其余位置可从 15 个指标中选择。支持公制和英制。 |
+| 骑行中操作 | 长按解锁，在表盘、地图、详情、路线四页切换。可手动暂停、计圈，也可启用自动暂停、按距离计圈和音量键计圈。 |
+| 沿已有路线骑 | 首页进入「路线」，导入 GPX，预览后设为跟随。也可以从骑行详情保存路线，或在预览页点「返程」生成反向路线。 |
+| 去一个目的地 | 搜索地点或选择收藏，在线规划骑行路线。可查看转向提示、开启语音和偏航重算。 |
+| 使用传感器 | 在设置中选择单车档案、核对轮周长，再扫描 BLE 设备。支持标准心率带和速度／踏频传感器，当前一次连接一台。 |
+| 回看与分享 | 在「历史」搜索、筛选或重命名骑行，查看轨迹、速度、海拔、计圈及心率和踏频统计。支持 GPX、TCX 和骑行海报。 |
+| 查看长期变化 | 进入「历史 → 统计」，查看近八周趋势、本周、本月、本年、全部累计及个人最佳。 |
+| 换机前导出 | 设置页可导出 ZIP，内含 GPX、`rides.csv` 和说明文件。请在卸载前导出，当前没有一键还原整个数据库的入口。 |
 
-| 已暂停 | 已锁定（防误触） |
-|---|---|
-| <img src="docs/screenshots/03-paused.png" width="260"> | <img src="docs/screenshots/04-locked.png" width="260"> |
+**使用边界**
 
-轨迹形状预览（详情页，不依赖任何地图 SDK，按经纬度等比投影，绿点起点、红点终点）：
+- 在线底图使用天地图，地点搜索和沿道路规划使用高德 Web 服务，需要相应密钥和网络。未提供区域离线地图下载。规划失败时的直线提示只表示方向，不能判断道路能否通行。
+- GPS 暂时失联时，轮速计可以补充距离，但无法补出缺失的地理轨迹。心率和踏频随轨迹点保存。
+- Apple Watch 经兼容应用播发心率的链路待实测。多台外设并连、功率计和沿道路离线规划仍在计划中。
 
-<img src="docs/screenshots/05-track.png" width="420">
+## 本地构建与安装
 
-路线跟随页（导入 GPX 后，表盘第三页；灰色是全程、青色是已骑部分、实时显示偏航）：
-
-<img src="docs/screenshots/06-route.png" width="300">
-
----
-
-## 真机验证
-
-以下截图来自 **Bigme HiBreak（Android 14）** 的真实运行：用 `adb` 安装，
-再用系统 mock location 接口喂入轨迹模拟骑行。
-
-| 骑行中 | 已暂停 |
-|---|---|
-| <img src="docs/screenshots/device/riding.png" width="280"> | <img src="docs/screenshots/device/paused.png" width="280"> |
-
-| 骑行详情 | 历史 |
-|---|---|
-| <img src="docs/screenshots/device/detail.png" width="280"> | <img src="docs/screenshots/device/history.png" width="280"> |
-
-路线跟随（主表盘顶部常驻转向条，第三页是路线页）：
-
-| 转向提示 | 路线页 |
-|---|---|
-| <img src="docs/screenshots/device/turn-strip.png" width="280"> | <img src="docs/screenshots/device/route-page.png" width="280"> |
-
-地图页（天地图底图 + 实时轨迹 + 当前位置）：
-
-<img src="docs/screenshots/device/map-riding.png" width="300">
-
-目的地导航（搜索 → 高德规划 → 路线预览 → 开骑）：
-
-<img src="docs/screenshots/device/nav-preview.png" width="300">
-
-在真机上验证通过的完整链路：
-
-安装 → 权限授予 → 前台服务启动 → GPS 采集 → 表盘刷新 → 锁屏防误触 →
-暂停/继续 → 计圈 → 结束确认 → 自动进详情 → 返回 → 历史列表 →
-GPX 导出（文件写入 + 系统分享面板弹出）→ 导入路线 → 沿路线骑行 → 转向提示
-
-**目的地导航**（高德 Web 服务 API）真机验证记录：
-
-```
-23:24:07  播报：前方 42 米右转        ← 高德规划出的第一个转向
-23:24:31  播报：前方 260 米右转
-23:24:42  播报：已重新规划路线        ← 偏离 300 米持续 10 秒后自动重算
-23:24:43  播报：注意，前方 46 米右转   ← 新路线立刻给出新的转向
-```
-
-坐标系正确性由 instrumented 测试把守：读回数据库里由高德规划、
-经 GCJ-02 → WGS-84 转换的路线，断言起点与 GPS 位置偏差 < 100 米。
-
-路线跟随实测数据：导入 0.88 km 的 L 形路线，骑到 210 m 时表盘显示
-「229 m 右转」，路线页显示剩余 0.67 km、剩余爬升 33 m、完成 23%。
-
-真机测试抓出并修复了三个单测和渲染测试覆盖不到的问题：
-
-1. **暂停时表盘仍显示骑行速度** —— 暂停了但速度还是 39 km/h，现在归零
-2. **速度曲线时间轴错位** —— 用了系统开机时间（16:11）而不是骑行时长（0:38）
-3. **结束后返回陷入死循环** —— 从详情页返回会立刻被自动跳回详情页，
-   因为 `lastFinishedRideId` 一直留着；现在跳转后立即消费掉
-
----
-
-## 构建
-
-需要 JDK 17+ 与 Android SDK（compileSdk 35）。
-
-```bash
-# 调试包
-./gradlew :app:assembleDebug
-# 输出：app/build/outputs/apk/debug/app-debug.apk
-
-# 发布包（已开启 R8 代码混淆与资源压缩）
-./gradlew :app:assembleRelease
-# 输出：app/build/outputs/apk/release/app-release.apk（未配置签名时为 app-release-unsigned.apk）
-
-# 单元测试与 Lint 检查
-./gradlew :app:testDebugUnitTest :app:lintDebug
-```
-
-`local.properties` 配置本机 SDK、地图密钥及可选 Release 签名（不进版本库）：
+准备 JDK 17 或 21、Android SDK 35 和 platform-tools。用 Android Studio 打开项目，或在项目根目录的 `local.properties` 中配置 SDK 路径。地图与导航密钥按需填写，文件不进入 Git。
 
 ```properties
-sdk.dir=C\:\\path\\to\\Android\\Sdk
-tianditu.tk=你的天地图服务端key
-amap.web.key=你的高德Web服务key
-
-# 可选：正式发布签名配置（也支持同名环境变量 BIKE_KEYSTORE_PATH 等）
-release.storeFile=release.keystore
-release.storePassword=***
-release.keyAlias=bike
-release.keyPassword=***
+sdk.dir=C:/Android/Sdk
+tianditu.tk=你的天地图服务端密钥
+amap.web.key=你的高德Web服务密钥
 ```
 
-## 安装到手机
+Windows PowerShell 下运行以下命令。macOS 和 Linux 可把 `.\gradlew.bat` 换成 `sh ./gradlew`。
 
-```bash
+```powershell
+.\gradlew.bat :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-首次启动需要授予定位权限；Android 13+ 还会请求通知权限（用于骑行中的常驻通知）。
+覆盖更新需要包名和签名一致。Debug 包名为 `com.augists.bikecomputer.debug`，Release 为 `com.augists.bikecomputer`，两者数据独立。
 
-## 定位（GPS）自检
+<details>
+<summary>Release 签名与构建</summary>
 
-"一直显示定位中"这类问题已有一套自动化验证，不需要人先去室外实测：
+在 `local.properties` 中配置以下四项，也可通过 `BIKE_KEYSTORE_PATH`、`BIKE_KEYSTORE_PASSWORD`、`BIKE_KEY_ALIAS`、`BIKE_KEY_PASSWORD` 提供。请单独保管签名文件及密码。
 
-```bash
-# 单元测试（含定位状态机、注册/补注册、权限/定位开关等 22 个定位用例）
-./gradlew :app:testDebugUnitTest
-
-# 真机端到端自检（需要手机连 adb、已安装 debug 包；跑完会自动清掉 mock 定位）
-powershell -ExecutionPolicy Bypass -File scripts/verify-gps-e2e.ps1
+```properties
+release.storeFile=C:/keys/bike.keystore
+release.storePassword=替换为实际密码
+release.keyAlias=bike
+release.keyPassword=替换为实际密码
 ```
 
-排查记录、根因和验证结果见 [docs/03-gps-verification.md](docs/03-gps-verification.md)。
+运行 `.\gradlew.bat :app:assembleRelease`。配置有效时生成 `app/build/outputs/apk/release/app-release.apk`。缺少签名配置时生成 `app-release-unsigned.apk`，需要签名后才能安装。构建不会自动创建 GitHub Release。
 
-## 目录
+</details>
 
+## 测试与文档
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:lintRelease
 ```
-app/src/main/java/com/augists/bikecomputer/
-├── core/       模型、地理计算、记录引擎、数据库、导出（纯逻辑，可单元测试）
-├── service/    前台服务与会话管理
-└── ui/         表盘、历史、详情、设置
-```
 
+在 `20e8634` 上，237 项测试通过，Release Lint 为 0 个错误、52 个警告。HiBreak 真机验证覆盖路线切换、重命名、返程、暂停与续骑、计圈、历史筛选和单位切换。GPS 与轮速交接使用模拟输入测试，仍需户外实测。
+
+本页截图由 `HudScreenshotTest` 用示例数据渲染。运行测试后可在 `app/build/screenshots/` 查看。旧版真机截图保留在 [device 目录](docs/screenshots/device)，供历史对照。
+
+- [产品进度、验收清单与外设规划](docs/01-product-plan.md)
+- [技术方案、数据模型与回归测试](docs/02-tech-design.md)
+- [GPS 故障排查与真机验证](docs/03-gps-verification.md)
