@@ -87,4 +87,34 @@ class TurnAnnouncerTest {
         )
         assertEquals("右转", text)
     }
+
+    @Test
+    fun `计圈完成播报支持公制与英制`() {
+        val metric = AnnouncementText.lapCompleted(2, 5_000.0, 7.0, imperial = false)
+        assertTrue(metric.contains("第 2 圈"))
+        assertTrue(metric.contains("5.0 公里"))
+        assertTrue(metric.contains("25.2 公里每小时"))
+
+        val imperial = AnnouncementText.lapCompleted(1, 1_609.344, 5.0, imperial = true)
+        assertTrue(imperial.contains("1.0 英里"))
+        assertTrue(imperial.contains("英里每小时"))
+    }
+
+    @Test
+    fun `接近路线终点时触发一次到达播报且不重复`() {
+        val announcer = TurnAnnouncer()
+        val nearEnd = RouteProgress(
+            distanceAlongM = 980.0,
+            remainingM = 20.0,
+            remainingAscentM = 0.0,
+            offRouteM = 2.0,
+            fraction = 0.98,
+            nextManeuver = null,
+            distanceToNextM = 0.0,
+        )
+        val first = announcer.onProgress(nearEnd)
+        assertEquals(TurnCue.ARRIVED, first?.cue)
+        assertEquals("即将到达路线终点", AnnouncementText.toSentence(first!!))
+        assertNull(announcer.onProgress(nearEnd))
+    }
 }

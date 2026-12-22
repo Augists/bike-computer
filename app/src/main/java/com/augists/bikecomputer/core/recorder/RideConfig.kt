@@ -25,7 +25,7 @@ data class RideConfig(
     /** 速度平滑窗口（采样数） */
     val speedWindow: Int = 3,
     /** 海拔变化超过该值才计入爬升/下降 */
-    val ascentThresholdM: Double = 3.0,
+    val ascentThresholdM: Double = 6.0,
     /** 计算坡度用的距离窗口 */
     val gradeWindowM: Double = 100.0,
     /** 自动计圈：每多少米切一圈，0 表示关闭 */

@@ -1,5 +1,7 @@
 package com.augists.bikecomputer.ui
 
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -21,8 +24,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.prefs.AppSettings
 import com.augists.bikecomputer.core.prefs.SettingsRepository
+import com.augists.bikecomputer.core.route.RouteImportResult
+import com.augists.bikecomputer.core.route.RouteImporter
 import com.augists.bikecomputer.ui.history.HistoryScreen
 import com.augists.bikecomputer.ui.history.RideDetailScreen
 import com.augists.bikecomputer.ui.nav.NavigateScreen
@@ -33,6 +39,8 @@ import com.augists.bikecomputer.ui.settings.SettingsScreen
 import com.augists.bikecomputer.ui.stats.StatsScreen
 import com.augists.bikecomputer.ui.theme.BikeComputerTheme
 import com.augists.bikecomputer.ui.theme.BikeTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object Routes {
     const val RECORD = "record"
@@ -50,7 +58,10 @@ object Routes {
 }
 
 @Composable
-fun AppRoot() {
+fun AppRoot(
+    incomingGpxUri: Uri? = null,
+    onConsumeIncomingGpx: () -> Unit = {},
+) {
     val context = LocalContext.current
     val settingsRepository = remember(context) { SettingsRepository(context) }
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
@@ -74,6 +85,27 @@ fun AppRoot() {
             controller.isAppearanceLightNavigationBars = !settings.nightMode
         }
         val navController = rememberNavController()
+
+        // 接收来自微信 / 文件管理器的外部 GPX 打开意图：自动导入、设为跟随并直达路线预览页
+        LaunchedEffect(incomingGpxUri) {
+            val uri = incomingGpxUri ?: return@LaunchedEffect
+            onConsumeIncomingGpx()
+            val dao = AppDatabase.get(context).rideDao()
+            val result = RouteImporter.importFromUri(context, dao, uri)
+            when (result) {
+                is RouteImportResult.Success -> {
+                    withContext(Dispatchers.IO) {
+                        dao.clearActiveRoute()
+                        dao.setActiveRoute(result.id)
+                    }
+                    Toast.makeText(context, "已导入路线「${result.name}」并设为跟随", Toast.LENGTH_SHORT).show()
+                    navController.navigate(Routes.routePreview(result.id))
+                }
+                is RouteImportResult.Failure -> {
+                    Toast.makeText(context, "无法导入 GPX：${result.reason}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         val animatedBg by animateColorAsState(
             targetValue = BikeTheme.colors.bg,
             animationSpec = tween(durationMillis = 200),

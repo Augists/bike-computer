@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.augists.bikecomputer.core.ble.BleConnectionPhase
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.prefs.AppSettings
 import com.augists.bikecomputer.core.prefs.SettingsRepository
@@ -64,7 +65,10 @@ internal fun SensorCard() {
 
     // 离开设置页时自动停止 BLE 扫描，避免后台持续扫描耗电
     DisposableEffect(manager) {
-        onDispose { manager.stopScan() }
+        onDispose {
+            manager.stopScan()
+            manager.setIncludeAllDevices(false)
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -84,7 +88,11 @@ internal fun SensorCard() {
                 Text(
                     text = when {
                         !sensorState.supported -> "不支持 BLE"
-                        sensorState.connected -> sensorState.connectedName ?: "已连接"
+                        sensorState.phase == BleConnectionPhase.CONNECTING -> "正在连接"
+                        sensorState.phase == BleConnectionPhase.SUBSCRIBING -> "正在订阅数据"
+                        sensorState.hasLiveData -> "正在接收数据"
+                        sensorState.hadData -> "暂无新读数"
+                        sensorState.connected -> "已连接，等待数据"
                         sensorState.scanning -> "扫描中…"
                         else -> "未连接"
                     },
@@ -106,37 +114,41 @@ internal fun SensorCard() {
                 Text(text = error, color = c.danger, fontSize = 12.sp, lineHeight = 17.sp)
             }
 
-            if (sensorState.connected) {
-                Spacer(Modifier.height(10.dp))
-                SensorRow(
-                    "速度",
-                    sensorState.speedMps?.let {
-                        "${Formatters.speed(it, imperial)} ${Formatters.speedUnit(imperial)}"
-                    } ?: "—",
+            if (sensorState.connectedAddress != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = sensorState.connectedName.orEmpty(),
+                    color = c.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                 )
-                SensorRow("踏频", sensorState.cadenceRpm?.let { "$it rpm" } ?: "—")
-                SensorRow("心率", sensorState.heartRateBpm?.let { "$it bpm" } ?: "—")
-                if (sensorState.hrReady && sensorState.heartRateBpm == null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "已连上心率服务，正在等待数据。Apple Watch / 心率带通常要先开始运动（手表：体能训练）才会开始广播。",
-                        color = c.textSecondary,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
+            }
+            if (sensorState.cscReady || sensorState.hrReady) {
+                Spacer(Modifier.height(10.dp))
+                if (sensorState.cscReady) {
+                    SensorRow(
+                        "速度",
+                        sensorState.speedMps?.let {
+                            "${Formatters.speed(it, imperial)} ${Formatters.speedUnit(imperial)}"
+                        } ?: "—",
                     )
+                    SensorRow("踏频", sensorState.cadenceRpm?.let { "$it rpm" } ?: "—")
+                }
+                if (sensorState.hrReady) {
+                    val heartRate = sensorState.heartRateBpm?.let { "$it bpm" }
+                        ?: if (sensorState.heartRateUpdatedAtMs == null) "等待心率数据" else "心率信号中断"
+                    SensorRow("心率", heartRate)
                 }
             }
 
-            if (found.isNotEmpty() && !sensorState.connected) {
+            if (found.isNotEmpty() && sensorState.connectedAddress == null) {
                 Spacer(Modifier.height(10.dp))
                 for (sensor in found) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                manager.connect(sensor.address, sensor.name)
-                                scope.launch { repository.setSensor(sensor.address, sensor.name) }
-                            }
+                            .clickable { manager.connect(sensor.address, sensor.name) }
                             .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -160,7 +172,7 @@ internal fun SensorCard() {
 
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Apple Watch：先在手表上开始「体能训练」，并在 iPhone 的 Watch App → 体能训练 → 打开「广播心率」，再回来扫描。",
+                text = "使用 Apple Watch 时，先在兼容应用中启动心率播发，再扫描播发端显示的设备名。找不到时可以显示全部 BLE 设备。",
                 color = c.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -211,7 +223,7 @@ internal fun SensorCard() {
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                if (sensorState.connected) {
+                if (sensorState.connectedAddress != null) {
                     Box(
                         modifier = Modifier
                             .weight(1f)

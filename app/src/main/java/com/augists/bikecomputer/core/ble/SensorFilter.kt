@@ -3,12 +3,8 @@ package com.augists.bikecomputer.core.ble
 /**
  * 扫描结果的过滤规则。
  *
- * 之前的实现只在广播包里带 CSC/心率服务 UUID 时才显示设备——
- * 这会把 **Apple Watch 挡在门外**：手表广播心率时不保证把 0x180D 放进广播包，
- * 通常是连上之后才能发现服务。
- *
- * 所以这里改成：有服务 UUID 的照收；名字像手表/心率带的也收；
- * 用户手动打开"显示全部设备"时全都收。连上以后再用服务发现做最终判定。
+ * 部分播发端的广告包没有服务 UUID，仍可按设备名或“显示全部”找到。
+ * 设备是否支持标准服务由连接后的 GATT 服务发现确认。
  */
 object SensorFilter {
 
@@ -37,7 +33,7 @@ object SensorFilter {
         return NAME_HINTS.any { lower.contains(it) }
     }
 
-    /** 判断是否像 Apple Watch，界面上要额外提示"先在手表上开广播" */
+    /** 用于给疑似手表显示播发兼容提示。 */
     fun isAppleWatch(name: String?): Boolean {
         val lower = name?.lowercase().orEmpty()
         return lower.contains("apple") || lower.contains("watch")

@@ -422,4 +422,49 @@ object BikeIcons {
             drawPath(hills, color, style = st)
         }
     }
+
+    /** 收藏五角星图标（支持实心 / 描边） */
+    @Composable
+    fun Star(color: Color, filled: Boolean, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+        Canvas(modifier = modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w * 0.5f
+            val cy = h * 0.52f
+            val outer = w * 0.38f
+            val inner = w * 0.16f
+            val path = Path()
+            for (i in 0 until 10) {
+                val r = if (i % 2 == 0) outer else inner
+                val angle = Math.toRadians(-90.0 + i * 36.0)
+                val x = cx + (r * kotlin.math.cos(angle)).toFloat()
+                val y = cy + (r * kotlin.math.sin(angle)).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            if (filled) {
+                drawPath(path, color)
+            } else {
+                drawPath(path, color, style = Stroke(w * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+    }
+
+    /** 双向反转图标（路线返程） */
+    @Composable
+    fun Reverse(color: Color, modifier: Modifier = Modifier, size: Dp = 17.dp) {
+        Canvas(modifier = modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            val sw = w * 0.10f
+            val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val p = Path().apply {
+                moveTo(w * 0.22f, h * 0.34f); lineTo(w * 0.78f, h * 0.34f)
+                moveTo(w * 0.62f, h * 0.18f); lineTo(w * 0.78f, h * 0.34f); lineTo(w * 0.62f, h * 0.50f)
+                moveTo(w * 0.78f, h * 0.66f); lineTo(w * 0.22f, h * 0.66f)
+                moveTo(w * 0.38f, h * 0.50f); lineTo(w * 0.22f, h * 0.66f); lineTo(w * 0.38f, h * 0.82f)
+            }
+            drawPath(p, color, style = st)
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package com.augists.bikecomputer.ui.stats
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -24,13 +25,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.format.Formatters
+import com.augists.bikecomputer.core.format.WeekBucket
+import com.augists.bikecomputer.core.format.WeeklyStats
 import com.augists.bikecomputer.ui.history.ScreenHeader
 import com.augists.bikecomputer.ui.theme.BikeTheme
 import com.augists.bikecomputer.ui.theme.HudNumberSmall
@@ -49,6 +57,10 @@ fun StatsScreen(imperial: Boolean, onBack: () -> Unit) {
 
     val weekStart = remember { startOfWeekMillis() }
     val monthStart = remember { startOfMonthMillis() }
+    val yearStart = remember { WeeklyStats.startOfYearMillis() }
+
+    val allRides by dao.observeRides().collectAsStateWithLifecycle(initialValue = emptyList())
+    val weeklyBuckets = remember(allRides) { WeeklyStats.build(allRides, weeks = 8) }
 
     val weekCount by dao.observeRideCountSince(weekStart).collectAsStateWithLifecycle(initialValue = 0)
     val weekDistance by dao.observeDistanceSince(weekStart).collectAsStateWithLifecycle(initialValue = 0.0)
@@ -59,6 +71,11 @@ fun StatsScreen(imperial: Boolean, onBack: () -> Unit) {
     val monthDistance by dao.observeDistanceSince(monthStart).collectAsStateWithLifecycle(initialValue = 0.0)
     val monthMoving by dao.observeMovingMsSince(monthStart).collectAsStateWithLifecycle(initialValue = 0L)
     val monthAscent by dao.observeAscentSince(monthStart).collectAsStateWithLifecycle(initialValue = 0.0)
+
+    val yearCount by dao.observeRideCountSince(yearStart).collectAsStateWithLifecycle(initialValue = 0)
+    val yearDistance by dao.observeDistanceSince(yearStart).collectAsStateWithLifecycle(initialValue = 0.0)
+    val yearMoving by dao.observeMovingMsSince(yearStart).collectAsStateWithLifecycle(initialValue = 0L)
+    val yearAscent by dao.observeAscentSince(yearStart).collectAsStateWithLifecycle(initialValue = 0.0)
 
     val allCount by dao.observeRideCountSince(0L).collectAsStateWithLifecycle(initialValue = 0)
     val allDistance by dao.observeDistanceSince(0L).collectAsStateWithLifecycle(initialValue = 0.0)
@@ -88,7 +105,10 @@ fun StatsScreen(imperial: Boolean, onBack: () -> Unit) {
                 imperial = imperial,
             )
 
-            // 本月 & 全部紧凑对比卡
+            // 近 8 周里程趋势柱状图
+            WeeklyTrendCard(buckets = weeklyBuckets, imperial = imperial)
+
+            // 本月 & 今年 对比卡
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -104,16 +124,28 @@ fun StatsScreen(imperial: Boolean, onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 CompactPeriodCard(
-                    title = "全部",
-                    kicker = "ALL TIME",
-                    count = allCount,
-                    distanceM = allDistance,
-                    movingMs = allMoving,
-                    ascentM = allAscent,
+                    title = "今年",
+                    kicker = "THIS YEAR",
+                    count = yearCount,
+                    distanceM = yearDistance,
+                    movingMs = yearMoving,
+                    ascentM = yearAscent,
                     imperial = imperial,
                     modifier = Modifier.weight(1f),
                 )
             }
+
+            // 全部累计横卡
+            CompactPeriodCard(
+                title = "全部累计",
+                kicker = "ALL TIME",
+                count = allCount,
+                distanceM = allDistance,
+                movingMs = allMoving,
+                ascentM = allAscent,
+                imperial = imperial,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             Spacer(Modifier.height(4.dp))
             Text(
@@ -316,6 +348,127 @@ private fun CompactPeriodCard(
             fontWeight = FontWeight.SemiBold,
             style = LabelStyle.copy(fontFeatureSettings = "tnum"),
         )
+    }
+}
+
+@Composable
+private fun WeeklyTrendCard(
+    buckets: List<WeekBucket>,
+    imperial: Boolean,
+) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    val maxDistM = buckets.maxOfOrNull { it.distanceM }?.coerceAtLeast(1000.0) ?: 1000.0
+    val avgDistM = if (buckets.isEmpty()) 0.0 else buckets.sumOf { it.distanceM } / buckets.size
+    val unit = Formatters.distanceUnit(imperial)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, c.borderSubtle, shape)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = "8-WEEK TREND · 近 8 周里程",
+                    color = c.accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.9.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "周均 ${Formatters.distance(avgDistM, imperial)} $unit",
+                    color = c.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                )
+            }
+            Text(
+                text = "峰值 ${Formatters.distance(buckets.maxOfOrNull { it.distanceM } ?: 0.0, imperial)} $unit",
+                color = c.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+
+        val accentColor = c.accent
+        val barColor = c.textPrimary.copy(alpha = if (c.isNight) 0.55f else 0.78f)
+        val emptyBarColor = c.borderSubtle.copy(alpha = 0.55f)
+        val axisColor = c.borderStrong
+        val avgLineColor = c.accent.copy(alpha = 0.55f)
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(104.dp),
+        ) {
+            val slotW = size.width / buckets.size.coerceAtLeast(1)
+            val barW = (slotW * 0.52f).coerceAtLeast(8.dp.toPx())
+            val chartBottom = size.height - 2.dp.toPx()
+            val usableH = size.height - 10.dp.toPx()
+
+            // 基线
+            drawLine(axisColor, Offset(0f, chartBottom), Offset(size.width, chartBottom), 1.2.dp.toPx())
+
+            // 周均虚线
+            if (avgDistM > 0.0) {
+                val avgY = chartBottom - (avgDistM / maxDistM).toFloat().coerceIn(0f, 1f) * usableH
+                drawLine(
+                    color = avgLineColor,
+                    start = Offset(0f, avgY),
+                    end = Offset(size.width, avgY),
+                    strokeWidth = 1.2.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                )
+            }
+
+            buckets.forEachIndexed { idx, bucket ->
+                val cx = slotW * idx + slotW / 2f
+                val left = cx - barW / 2f
+                val ratio = (bucket.distanceM / maxDistM).toFloat().coerceIn(0f, 1f)
+                val barH = if (bucket.distanceM > 0.0) {
+                    (ratio * usableH).coerceAtLeast(5.dp.toPx())
+                } else {
+                    3.dp.toPx()
+                }
+                val color = when {
+                    bucket.distanceM <= 0.0 -> emptyBarColor
+                    bucket.isCurrentWeek -> accentColor
+                    else -> barColor
+                }
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(left, chartBottom - barH),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            buckets.forEach { bucket ->
+                Text(
+                    text = bucket.label,
+                    color = if (bucket.isCurrentWeek) c.accent else c.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = if (bucket.isCurrentWeek) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 

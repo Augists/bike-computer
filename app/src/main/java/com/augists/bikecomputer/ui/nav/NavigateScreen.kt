@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,7 +50,10 @@ import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.nav.AmapRoutingProvider
 import com.augists.bikecomputer.core.nav.NavException
 import com.augists.bikecomputer.core.nav.Place
+import com.augists.bikecomputer.core.nav.SavedPlace
 import com.augists.bikecomputer.core.nav.StraightLineRouter
+import com.augists.bikecomputer.core.prefs.AppSettings
+import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.core.route.RouteImportResult
 import com.augists.bikecomputer.core.route.RouteImporter
 import com.augists.bikecomputer.service.RecordingController
@@ -62,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 目的地导航：搜索地点 → 规划骑行路线 → 存为跟随路线 → 回首页开始骑行。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NavigateScreen(
     imperial: Boolean = false,
@@ -72,6 +78,8 @@ fun NavigateScreen(
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
     val controller = remember { RecordingController.get(context) }
+    val settingsRepo = remember { SettingsRepository(context) }
+    val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val state by controller.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -95,14 +103,17 @@ fun NavigateScreen(
         messageIsError = isError
     }
 
-    fun doSearch() {
-        if (keywords.isBlank() || busy) return
+    fun doSearch(overrideQuery: String? = null) {
+        val q = (overrideQuery ?: keywords).trim()
+        if (q.isEmpty() || busy) return
+        if (overrideQuery != null) keywords = q
         scope.launch {
             busy = true
             message = null
+            settingsRepo.addRecentSearch(q)
             try {
                 val result = provider.searchPlaces(
-                    keywords = keywords.trim(),
+                    keywords = q,
                     nearLat = state.currentLat,
                     nearLon = state.currentLon,
                 )
@@ -114,6 +125,10 @@ fun NavigateScreen(
                 busy = false
             }
         }
+    }
+
+    fun isFavorite(place: Place): Boolean = settings.favoritePlaces.any {
+        it.id == place.id || (it.name == place.name && kotlin.math.abs(it.lat - place.lat) < 0.0002)
     }
 
     fun plan(place: Place) {
@@ -294,16 +309,108 @@ fun NavigateScreen(
             }
         }
 
-        if (places.isEmpty() && !busy && message == null) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                EmptyStateCard(
-                    title = "输入想去的地方",
-                    subtitle = "自动规划骑行路线，支持离线直线兜底与转向语音播报",
-                    icon = { color -> BikeIcons.Navigate(color = color, size = 26.dp) },
-                )
+        if (places.isEmpty() && !busy) {
+            val hasShortcuts = settings.favoritePlaces.isNotEmpty() || settings.recentSearches.isNotEmpty()
+            if (!hasShortcuts && message == null) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyStateCard(
+                        title = "输入想去的地方",
+                        subtitle = "自动规划骑行路线，支持收藏常去地点、离线直线兜底与转向语音播报",
+                        icon = { color -> BikeIcons.Navigate(color = color, size = 26.dp) },
+                    )
+                }
+            } else if (hasShortcuts) {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (settings.favoritePlaces.isNotEmpty()) {
+                        item(key = "fav_header") {
+                            Text(
+                                text = "FAVORITES · 常用收藏（点一下直接规划）",
+                                color = c.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp,
+                            )
+                        }
+                        items(settings.favoritePlaces, key = { "fav_${it.id}" }) { fav ->
+                            FavoritePlaceRow(
+                                place = fav,
+                                enabled = !busy,
+                                onPlan = {
+                                    plan(
+                                        Place(
+                                            id = fav.id,
+                                            name = fav.name,
+                                            address = fav.address,
+                                            lat = fav.lat,
+                                            lon = fav.lon,
+                                            distanceM = -1,
+                                        ),
+                                    )
+                                },
+                                onRemove = {
+                                    scope.launch { settingsRepo.toggleFavoritePlace(fav) }
+                                },
+                            )
+                        }
+                    }
+                    if (settings.recentSearches.isNotEmpty()) {
+                        item(key = "recent_header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "RECENT · 最近搜索",
+                                    color = c.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp,
+                                )
+                                Text(
+                                    text = "清空",
+                                    color = c.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { scope.launch { settingsRepo.clearRecentSearches() } }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        item(key = "recent_chips") {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                settings.recentSearches.forEach { term ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(c.surface)
+                                            .border(1.dp, c.borderSubtle, RoundedCornerShape(9.dp))
+                                            .clickable(enabled = !busy) { doSearch(term) }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    ) {
+                                        Text(
+                                            text = term,
+                                            color = c.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
             LazyColumn(
@@ -315,6 +422,14 @@ fun NavigateScreen(
                         place = place,
                         imperial = imperial,
                         enabled = !busy,
+                        favorite = isFavorite(place),
+                        onToggleFavorite = {
+                            scope.launch {
+                                settingsRepo.toggleFavoritePlace(
+                                    SavedPlace(place.id, place.name, place.address, place.lat, place.lon),
+                                )
+                            }
+                        },
                         onClick = { plan(place) },
                     )
                 }
@@ -324,60 +439,119 @@ fun NavigateScreen(
 }
 
 @Composable
+private fun FavoritePlaceRow(
+    place: SavedPlace,
+    enabled: Boolean,
+    onPlan: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.surface)
+            .border(1.5.dp, c.borderSubtle, shape)
+            .clickable(enabled = enabled, onClick = onPlan)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = place.name, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            if (place.address.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(text = place.address, color = c.textSecondary, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            BikeIcons.Star(color = c.accent, filled = true, size = 18.dp)
+        }
+    }
+}
+
+@Composable
 private fun PlaceRow(
     place: Place,
     imperial: Boolean,
     enabled: Boolean,
+    favorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onClick: () -> Unit,
 ) {
     val c = BikeTheme.colors
     val shape = RoundedCornerShape(12.dp)
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(c.surface)
             .border(1.dp, c.borderSubtle, shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = place.name,
-                color = c.textPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (place.distanceM >= 0) {
-                val distLabel = if (imperial) {
-                    if (place.distanceM >= 161) {
-                        "${Formatters.distance(place.distanceM.toDouble(), true)} mi"
-                    } else {
-                        "${Formatters.elevation(place.distanceM.toDouble(), true)} ft"
-                    }
-                } else {
-                    if (place.distanceM >= 1000) {
-                        "${Formatters.distance(place.distanceM.toDouble(), false)} km"
-                    } else {
-                        "${place.distanceM} m"
-                    }
-                }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = distLabel,
-                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
-                    color = c.accent,
+                    text = place.name,
+                    color = c.textPrimary,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (place.distanceM >= 0) {
+                    Spacer(Modifier.width(8.dp))
+                    val distLabel = if (imperial) {
+                        if (place.distanceM >= 161) {
+                            "${Formatters.distance(place.distanceM.toDouble(), true)} mi"
+                        } else {
+                            "${Formatters.elevation(place.distanceM.toDouble(), true)} ft"
+                        }
+                    } else {
+                        if (place.distanceM >= 1000) {
+                            "${Formatters.distance(place.distanceM.toDouble(), false)} km"
+                        } else {
+                            "${place.distanceM} m"
+                        }
+                    }
+                    Text(
+                        text = distLabel,
+                        style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                        color = c.accent,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (place.address.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(text = place.address, color = c.textSecondary, fontSize = 12.sp)
             }
         }
-        if (place.address.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(text = place.address, color = c.textSecondary, fontSize = 12.sp)
+        Spacer(Modifier.width(6.dp))
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleFavorite),
+            contentAlignment = Alignment.Center,
+        ) {
+            BikeIcons.Star(
+                color = if (favorite) c.accent else c.textSecondary,
+                filled = favorite,
+                size = 18.dp,
+            )
         }
     }
 }

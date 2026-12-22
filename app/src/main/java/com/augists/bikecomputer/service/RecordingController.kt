@@ -13,7 +13,9 @@ import com.augists.bikecomputer.core.data.TrackPointEntity
 import com.augists.bikecomputer.core.data.trackSegmentStarts
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.geo.Geo
+import com.augists.bikecomputer.core.location.AndroidBarometerSource
 import com.augists.bikecomputer.core.location.AndroidLocationSource
+import com.augists.bikecomputer.core.location.BarometerAltimeter
 import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.LapRecord
 import com.augists.bikecomputer.core.model.RidePhase
@@ -25,6 +27,7 @@ import com.augists.bikecomputer.core.nav.RoutingProvider
 import com.augists.bikecomputer.core.prefs.AppSettings
 import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.core.recorder.RecorderEvent
+import com.augists.bikecomputer.core.recorder.ElevationTracker
 import com.augists.bikecomputer.core.recorder.RideConfig
 import com.augists.bikecomputer.core.recorder.RideRecorder
 import com.augists.bikecomputer.core.route.Route
@@ -43,7 +46,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -77,6 +82,10 @@ data class UiRideState(
     val checkingRecovery: Boolean = false,
     val interruptedRide: RideEntity? = null,
     val recordingError: String? = null,
+    /** 设备是否支持硬件气压计及实时融合状态 */
+    val barometerAvailable: Boolean = false,
+    val barometerCalibrated: Boolean = false,
+    val pressureHpa: Double? = null,
 )
 
 /**
@@ -102,12 +111,12 @@ class RecordingController private constructor(private val app: Context) {
         /** 恢复悬空骑行时，总时长上限（12 小时，超过必然是数据异常） */
         private const val MAX_RECOVER_ELAPSED_MS = 12 * 60 * 60 * 1000L
 
-        /** 传感器超过这么久没上报，就认为它掉线了，不再用它的速度 */
-        private const val SENSOR_STALE_MS = 5_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val locationSource = AndroidLocationSource(app)
+    private val barometerSource = AndroidBarometerSource(app)
+    private val altimeter = BarometerAltimeter()
     /** BLE 速度/踏频/心率传感器：GPS 收不到信号时靠它继续记录 */
     val sensors = BleSensorManager(app)
     private val database = AppDatabase.get(app)
@@ -144,6 +153,7 @@ class RecordingController private constructor(private val app: Context) {
     private val turnAnnouncer = TurnAnnouncer()
     private var voiceCoach: VoiceCoach? = null
     private var voiceCuesEnabled = true
+    private var imperialUnits = false
 
     /** 偏航重算：走错路时自动重新规划到目的地 */
     private val rerouteDecider = RerouteDecider()
@@ -156,7 +166,9 @@ class RecordingController private constructor(private val app: Context) {
     /** 有多少个界面正在用"定位预览"（用 owner 令牌，见 beginLocationPreview） */
     private val previewOwners = mutableSetOf<Any>()
 
-    private val _state = MutableStateFlow(UiRideState(checkingRecovery = true))
+    private val _state = MutableStateFlow(
+        UiRideState(checkingRecovery = true, barometerAvailable = barometerSource.isAvailable),
+    )
     val state: StateFlow<UiRideState> = _state.asStateFlow()
     private val recoveryJob = scope.launch { refreshRecovery() }
 
@@ -178,10 +190,26 @@ class RecordingController private constructor(private val app: Context) {
         scope.launch {
             sensors.state.collect { sensor -> _state.update { it.copy(sensors = sensor) } }
         }
-        // 实时同步设置变更（语音播报、省电采样间隔），骑行中调整无需重启
+        scope.launch {
+            sensors.state.map { sensor ->
+                sensor.connectedAddress?.takeIf { sensor.hasLiveData }?.let { address ->
+                    address to sensor.connectedName.orEmpty()
+                }
+            }.distinctUntilChanged().collect { selected ->
+                if (selected != null) {
+                    try {
+                        settingsRepository.setSensor(selected.first, selected.second)
+                    } catch (error: java.io.IOException) {
+                        android.util.Log.w(TAG, "无法保存传感器配对信息", error)
+                    }
+                }
+            }
+        }
+        // 实时同步设置变更（语音播报、单位、省电采样间隔），骑行中调整无需重启
         scope.launch {
             settingsRepository.settings.collect { settings ->
                 voiceCuesEnabled = settings.voiceCues
+                imperialUnits = settings.imperialUnits
                 locationSource.setPowerSaveMode(settings.powerSaveMode)
             }
         }
@@ -225,7 +253,7 @@ class RecordingController private constructor(private val app: Context) {
             liveTrackDirty = false
 
             // 上车前把上次用过的传感器自动连上，省得每次开骑都要进设置点一遍
-            if (settings.sensorAddress.isNotBlank() && !sensors.state.value.connected) {
+            if (settings.sensorAddress.isNotBlank() && sensors.state.value.connectedAddress == null) {
                 sensors.connect(
                     settings.sensorAddress,
                     settings.sensorName.ifBlank { "传感器" },
@@ -234,6 +262,16 @@ class RecordingController private constructor(private val app: Context) {
             sensors.setWheelCircumference(settings.wheelCircumferenceM)
 
             locationSource.start()
+            altimeter.reset()
+            barometerSource.start { hpa ->
+                altimeter.onPressureHpa(hpa)
+                _state.update {
+                    it.copy(
+                        pressureHpa = hpa,
+                        barometerCalibrated = altimeter.isCalibrated,
+                    )
+                }
+            }
             _state.update { current -> current.copy(
                 phase = RidePhase.RECORDING,
                 startedAtMs = ride.startedAtMs,
@@ -310,9 +348,10 @@ class RecordingController private constructor(private val app: Context) {
 
     fun lap() {
         if (!isRecording || endingRide) return
-        recorder.newLap(SystemClock.elapsedRealtime())
+        val completed = recorder.newLap(SystemClock.elapsedRealtime())
         checkpointRequested = true
         _state.update { it.copy(laps = recorder.completedLaps) }
+        speak(AnnouncementText.lapCompleted(completed.index, completed.distanceM, completed.avgSpeedMps, imperialUnits))
     }
 
     fun stop() {
@@ -334,6 +373,8 @@ class RecordingController private constructor(private val app: Context) {
                     endingRide = false
                 }
                 locationSource.stop()
+                barometerSource.stop()
+                altimeter.reset()
                 if (previewOwners.isNotEmpty()) locationSource.start()
                 activeRide = null
                 pending.clear()
@@ -355,6 +396,7 @@ class RecordingController private constructor(private val app: Context) {
                     gps = locationSource.status.value,
                     lastFinishedRideId = ride.id,
                     checkingRecovery = true,
+                    barometerAvailable = barometerSource.isAvailable,
                 )
                 refreshRecovery()
             }
@@ -436,13 +478,19 @@ class RecordingController private constructor(private val app: Context) {
                     return@collect
                 }
                 val now = SystemClock.elapsedRealtime()
+                val fusedAlt = altimeter.fuseWithGps(fix.altitudeM, fix.accuracyM)
+                val fusedFix = if (fusedAlt != fix.altitudeM) fix.copy(altitudeM = fusedAlt) else fix
+                if (altimeter.isCalibrated != _state.value.barometerCalibrated) {
+                    _state.update { it.copy(barometerCalibrated = altimeter.isCalibrated) }
+                }
                 val previousSample = recorder.lastSample
-                val events = recorder.onFix(fix, now)
+                val events = recorder.onFix(fusedFix, now)
                 handleEvents(events)
 
                 val sample = recorder.lastSample ?: return@collect
                 if (sample === previousSample) return@collect
                 val ride = activeRide ?: return@collect
+                val sensorReadings = sensors.state.value.freshReadings(now)
                 pending += TrackPointEntity(
                     rideId = ride.id,
                     seq = seq++,
@@ -454,8 +502,8 @@ class RecordingController private constructor(private val app: Context) {
                     speedMps = sample.speedMps,
                     bearingDeg = sample.bearingDeg,
                     accuracyM = sample.accuracyM,
-                    hrBpm = _state.value.sensors.heartRateBpm ?: 0,
-                    cadenceRpm = _state.value.sensors.cadenceRpm ?: 0,
+                    hrBpm = sensorReadings.heartRateBpm ?: 0,
+                    cadenceRpm = sensorReadings.cadenceRpm ?: 0,
                     startsSegment = startTrackSegment,
                 )
                 if (startTrackSegment) {
@@ -524,17 +572,23 @@ class RecordingController private constructor(private val app: Context) {
      * 至少这趟骑行不会只剩一个 0。
      */
     private fun feedSensorSpeed(nowElapsed: Long) {
-        val sensor = _state.value.sensors
-        if (!sensor.connected || sensor.lastUpdateMs <= 0L) return
-        if (System.currentTimeMillis() - sensor.lastUpdateMs > SENSOR_STALE_MS) return
-        val speed = sensor.speedMps ?: return
+        val speed = sensors.state.value.freshReadings(nowElapsed).speedMps
+        if (speed == null) {
+            recorder.onSensorSpeedUnavailable(nowElapsed)
+            return
+        }
         handleEvents(recorder.onSensorSpeed(speed, nowElapsed))
     }
 
     private fun handleEvents(events: List<RecorderEvent>) {
         if (events.isEmpty()) return
         checkpointRequested = true
-        _state.update { it.copy(phase = recorder.phase) }
+        _state.update { it.copy(phase = recorder.phase, laps = recorder.completedLaps) }
+        if (RecorderEvent.AUTO_LAP in events) {
+            recorder.completedLaps.lastOrNull()?.let { lap ->
+                speak(AnnouncementText.lapCompleted(lap.index, lap.distanceM, lap.avgSpeedMps, imperialUnits))
+            }
+        }
     }
 
     /**
@@ -675,6 +729,7 @@ class RecordingController private constructor(private val app: Context) {
         }
         var distance = 0.0
         var moving = 0L
+        val elevation = ElevationTracker(RideConfig().ascentThresholdM)
         var ascent = 0.0
         var descent = 0.0
         for (index in 1..normalized.lastIndex) {
@@ -685,11 +740,11 @@ class RecordingController private constructor(private val app: Context) {
             if (duration in 1L..GpsStatus.STALE_AFTER_MS && step in 0.5..200.0) {
                 distance += step
                 if (b.speedMps >= 0.83) moving += duration
-                if (a.altitudeM != 0.0 && b.altitudeM != 0.0) {
-                    val change = b.altitudeM - a.altitudeM
-                    if (change >= 3.0) ascent += change
-                    if (change <= -3.0) descent -= change
-                }
+                if (b.startsSegment) elevation.reset()
+                val change = elevation.add(b.altitudeM, step)
+                if (change > 0) ascent += change else descent -= change
+            } else if (duration > GpsStatus.STALE_AFTER_MS || step > 200.0 || b.startsSegment) {
+                elevation.reset()
             }
         }
         val maxSpeed = points.maxOf { it.speedMps }

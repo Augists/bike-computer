@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,6 +64,8 @@ import com.augists.bikecomputer.ui.theme.LabelStyle
 import kotlin.math.cos
 import kotlin.math.min
 
+private enum class HistoryFilter { ALL, MEDIUM_10K, LONG_30K, WITH_TRACK }
+
 @Composable
 fun HistoryScreen(
     imperial: Boolean,
@@ -73,6 +78,23 @@ fun HistoryScreen(
     val dao = remember { AppDatabase.get(context).rideDao() }
     val allRides by dao.observeRides().collectAsStateWithLifecycle(initialValue = null)
     val rides = remember(allRides) { allRides?.filter { it.finished }.orEmpty() }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(HistoryFilter.ALL) }
+
+    val filteredRides = remember(rides, query, filter) {
+        val q = query.trim().lowercase()
+        rides.filter { ride ->
+            val matchFilter = when (filter) {
+                HistoryFilter.ALL -> true
+                HistoryFilter.MEDIUM_10K -> ride.distanceM >= 10_000.0
+                HistoryFilter.LONG_30K -> ride.distanceM >= 30_000.0
+                HistoryFilter.WITH_TRACK -> ride.distanceM >= 1.0
+            }
+            val title = ride.name.ifEmpty { Formatters.rideTitle(ride.startedAtMs) }.lowercase()
+            val sub = Formatters.rideSubtitle(ride.startedAtMs).lowercase()
+            matchFilter && (q.isEmpty() || title.contains(q) || sub.contains(q))
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         ScreenHeader(
@@ -116,37 +138,136 @@ fun HistoryScreen(
                 )
             }
         } else {
-            val totalDistanceM = remember(rides) { rides.sumOf { it.distanceM } }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item(key = "history_summary") {
+            // 搜索框与快捷筛选胶囊（记录数 >= 2 时展示）
+            if (rides.size >= 2) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("按名称或日期搜索骑行…", color = c.textSecondary, fontSize = 14.sp) },
+                        singleLine = true,
+                        leadingIcon = { BikeIcons.Search(color = c.textSecondary, size = 16.dp) },
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { query = "" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    BikeIcons.Close(color = c.textSecondary, size = 14.dp)
+                                }
+                            }
+                        } else null,
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = TextStyle(fontSize = 14.sp, color = c.textPrimary, fontWeight = FontWeight.Medium),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = c.surface,
+                            unfocusedContainerColor = c.surface,
+                            focusedBorderColor = c.accent,
+                            unfocusedBorderColor = c.borderSubtle,
+                            cursorColor = c.accent,
+                        ),
+                    )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = "共 ${rides.size} 次骑行",
-                            color = c.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                        val chips = listOf(
+                            HistoryFilter.ALL to "全部",
+                            HistoryFilter.MEDIUM_10K to if (imperial) "6mi+" else "10km+",
+                            HistoryFilter.LONG_30K to if (imperial) "18mi+" else "30km+",
+                            HistoryFilter.WITH_TRACK to "有轨迹",
                         )
-                        Text(
-                            text = "累计 ${Formatters.distance(totalDistanceM, imperial)} ${Formatters.distanceUnit(imperial)}",
-                            color = c.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            style = LabelStyle.copy(fontFeatureSettings = "tnum"),
-                        )
+                        chips.forEach { (item, label) ->
+                            val selected = filter == item
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) c.accent else c.surface)
+                                    .border(1.dp, if (selected) c.accent else c.borderSubtle, RoundedCornerShape(8.dp))
+                                    .clickable { filter = item }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) c.onAccent else c.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                     }
                 }
-                items(rides, key = { it.id }) { ride ->
-                    RideRow(ride = ride, dao = dao, imperial = imperial, onClick = { onOpenRide(ride.id) })
+            }
+
+            if (filteredRides.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        EmptyStateCard(
+                            title = "没有符合条件的记录",
+                            subtitle = "试试清空搜索关键词或切换筛选条件",
+                            icon = { color -> BikeIcons.Search(color = color, size = 24.dp) },
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.accentSoft)
+                                .border(1.dp, c.accent, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    query = ""
+                                    filter = HistoryFilter.ALL
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text("清除筛选", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else {
+                val totalDistanceM = remember(filteredRides) { filteredRides.sumOf { it.distanceM } }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "history_summary") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "共 ${filteredRides.size} 次骑行",
+                                color = c.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "累计 ${Formatters.distance(totalDistanceM, imperial)} ${Formatters.distanceUnit(imperial)}",
+                                color = c.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                    }
+                    items(filteredRides, key = { it.id }) { ride ->
+                        RideRow(ride = ride, dao = dao, imperial = imperial, onClick = { onOpenRide(ride.id) })
+                    }
                 }
             }
         }

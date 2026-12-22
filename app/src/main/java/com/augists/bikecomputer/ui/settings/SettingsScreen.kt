@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -48,7 +50,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.model.BikeProfile
 import com.augists.bikecomputer.core.model.GpsUiState
+import com.augists.bikecomputer.core.model.HudField
 import com.augists.bikecomputer.core.prefs.AppSettings
 import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.service.RecordingController
@@ -77,15 +81,40 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SettingsGroupTitle("APPEARANCE · 外观显示")
+            SettingsGroupTitle("APPEARANCE · 外观与表盘")
             DisplayModeCard(
                 nightMode = settings.nightMode,
                 onSelect = { night -> scope.launch { repository.setNightMode(night) } },
+            )
+            HudLayoutCard(
+                fields = settings.hudFields,
+                compactMode = settings.hudCompactMode,
+                onToggleCompact = { compact -> scope.launch { repository.setHudCompactMode(compact) } },
+                onUpdateFields = { updated -> scope.launch { repository.setHudFields(updated) } },
+                onResetDefault = {
+                    scope.launch {
+                        repository.setHudFields(HudField.DEFAULTS)
+                        repository.setHudCompactMode(false)
+                    }
+                },
             )
 
             SettingsGroupTitle("SENSORS & GPS · 定位与外设")
             GpsDiagnosticsCard()
             BackgroundKeepAliveCard()
+            BikeGarageCard(
+                bikes = settings.bikes,
+                activeBikeId = settings.activeBike.id,
+                onSelect = { bike ->
+                    RecordingController.get(context).sensors.setWheelCircumference(bike.wheelCircumferenceM)
+                    scope.launch { repository.selectBike(bike) }
+                },
+                onSaveBikes = { list, activeId ->
+                    val active = list.firstOrNull { it.id == activeId } ?: list.first()
+                    RecordingController.get(context).sensors.setWheelCircumference(active.wheelCircumferenceM)
+                    scope.launch { repository.saveBikes(list, active.id) }
+                },
+            )
             SensorCard()
 
             SettingsGroupTitle("RIDING · 骑行偏好")
@@ -141,10 +170,17 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
                 HairlineDivider()
                 SwitchRow(
-                    title = "语音转向提示",
-                    subtitle = "接近转弯时用系统语音播报，无中文引擎时自动静音",
+                    title = "语音转向与计圈提示",
+                    subtitle = "接近转弯或完成计圈时用系统语音播报，无中文引擎时自动静音",
                     checked = settings.voiceCues,
                     onCheckedChange = { scope.launch { repository.setVoiceCues(it) } },
+                )
+                HairlineDivider()
+                SwitchRow(
+                    title = "卫星影像底图",
+                    subtitle = "地图页默认使用天地图卫星影像，适合林道与乡间小路辨识",
+                    checked = settings.satelliteMap,
+                    onCheckedChange = { scope.launch { repository.setSatelliteMap(it) } },
                 )
             }
 
@@ -158,6 +194,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                 weight = settings.weightKg,
                 imperial = settings.imperialUnits,
                 onCommit = { scope.launch { repository.setWeight(it) } },
+            )
+
+            MaxHeartRateCard(
+                maxHr = settings.maxHeartRateBpm,
+                onCommit = { scope.launch { repository.setMaxHeartRate(it) } },
             )
 
             SettingsGroupTitle("DATA & ABOUT · 数据与合规")
@@ -261,6 +302,248 @@ private fun ThemeOptionTile(
             color = fg,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** 主表盘字段可视化编辑器：支持 4 格标准 / 2 格超大字切换，点任意槽位替换指标。 */
+@Composable
+private fun HudLayoutCard(
+    fields: List<HudField>,
+    compactMode: Boolean,
+    onToggleCompact: (Boolean) -> Unit,
+    onUpdateFields: (List<HudField>) -> Unit,
+    onResetDefault: () -> Unit,
+) {
+    val c = BikeTheme.colors
+    var editingSlot by remember { mutableStateOf<Int?>(null) }
+    val normalized = if (fields.size >= 4) fields else HudField.DEFAULTS
+    val isCustomized = normalized != HudField.DEFAULTS || compactMode
+
+    SectionCard {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "主表盘字段定制", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "点击任意格子可自由替换为 15 项骑行指标之一",
+                        color = c.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+                if (isCustomized) {
+                    Text(
+                        text = "恢复默认",
+                        color = c.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onResetDefault)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LayoutModeChip(
+                    label = "4 格标准",
+                    selected = !compactMode,
+                    onClick = { onToggleCompact(false) },
+                    modifier = Modifier.weight(1f),
+                )
+                LayoutModeChip(
+                    label = "2 格超大字",
+                    selected = compactMode,
+                    onClick = { onToggleCompact(true) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // 瑞士风格迷你表盘预览框
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.surfaceSubtle)
+                    .border(1.5.dp, c.borderStrong, RoundedCornerShape(12.dp)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("实时速度（固定主显）", color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("25.9", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderStrong))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    HudSlotPreviewTile(
+                        slotIndex = 0,
+                        field = normalized[0],
+                        onClick = { editingSlot = 0 },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(Modifier.width(1.dp).height(56.dp).background(c.borderSubtle))
+                    HudSlotPreviewTile(
+                        slotIndex = 1,
+                        field = normalized[1],
+                        onClick = { editingSlot = 1 },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (!compactMode) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        HudSlotPreviewTile(
+                            slotIndex = 2,
+                            field = normalized[2],
+                            onClick = { editingSlot = 2 },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(Modifier.width(1.dp).height(56.dp).background(c.borderSubtle))
+                        HudSlotPreviewTile(
+                            slotIndex = 3,
+                            field = normalized[3],
+                            onClick = { editingSlot = 3 },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    editingSlot?.let { slot ->
+        val currentField = normalized[slot]
+        AlertDialog(
+            onDismissRequest = { editingSlot = null },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text("选择槽位 ${slot + 1} 显示指标", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    HudField.entries.forEach { candidate ->
+                        val selected = candidate == currentField
+                        val shape = RoundedCornerShape(10.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(if (selected) c.accentSoft else c.surfaceSubtle)
+                                .border(1.dp, if (selected) c.accent else c.borderSubtle, shape)
+                                .clickable {
+                                    val next = normalized.toMutableList()
+                                    next[slot] = candidate
+                                    onUpdateFields(next)
+                                    editingSlot = null
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = candidate.label,
+                                color = if (selected) c.accent else c.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            )
+                            if (selected) {
+                                Text("当前", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { editingSlot = null }) {
+                    Text("取消", color = c.textSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LayoutModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) c.accent else c.surfaceMuted)
+            .border(1.dp, if (selected) c.accent else c.borderSubtle, shape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) c.onAccent else c.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun HudSlotPreviewTile(
+    slotIndex: Int,
+    field: HudField,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = BikeTheme.colors
+    Column(
+        modifier = modifier
+            .height(56.dp)
+            .background(c.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "槽位 ${slotIndex + 1}",
+                color = c.textSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "更换",
+                color = c.accent,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = field.label,
+            color = c.textPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.ExtraBold,
         )
     }
 }
@@ -423,6 +706,253 @@ private fun WeightCard(weight: Double, imperial: Boolean, onCommit: (Double) -> 
 }
 
 @Composable
+private fun MaxHeartRateCard(maxHr: Int, onCommit: (Int) -> Unit) {
+    val c = BikeTheme.colors
+    var sliderValue by remember(maxHr) { mutableFloatStateOf(maxHr.toFloat()) }
+    SectionCard {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = "最大心率", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "${sliderValue.toInt()} bpm",
+                    color = c.danger,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "用于详情页心率 5 区间划分（常用参考：220 − 年龄）",
+                color = c.textSecondary,
+                fontSize = 12.sp,
+            )
+            Slider(
+                value = sliderValue,
+                onValueChange = { sliderValue = it },
+                onValueChangeFinished = { onCommit(sliderValue.toInt()) },
+                valueRange = 140f..210f,
+                colors = SliderDefaults.colors(
+                    thumbColor = c.danger,
+                    activeTrackColor = c.danger,
+                    inactiveTrackColor = c.borderSubtle,
+                ),
+            )
+        }
+    }
+}
+
+/** 多车管理车库卡：切换当前骑行车辆自动同步轮周长，并支持新增/删除自定义车辆。 */
+@Composable
+private fun BikeGarageCard(
+    bikes: List<BikeProfile>,
+    activeBikeId: String,
+    onSelect: (BikeProfile) -> Unit,
+    onSaveBikes: (List<BikeProfile>, String) -> Unit,
+) {
+    val c = BikeTheme.colors
+    var showAddDialog by remember { mutableStateOf(false) }
+    var nameInput by remember { mutableStateOf("") }
+    var tireInput by remember { mutableStateOf("700×28c") }
+    var mmInput by remember { mutableStateOf("2136") }
+
+    SectionCard {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "我的车库", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "切换车辆自动同步 BLE 速度计车轮周长",
+                        color = c.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(c.accentSoft)
+                        .border(1.dp, c.accent, RoundedCornerShape(8.dp))
+                        .clickable {
+                            nameInput = ""
+                            tireInput = "700×28c"
+                            mmInput = "2136"
+                            showAddDialog = true
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(text = "+ 添加", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                bikes.forEach { bike ->
+                    val selected = bike.id == activeBikeId
+                    val shape = RoundedCornerShape(10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(if (selected) c.accentSoft else c.surfaceSubtle)
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) c.accent else c.borderSubtle,
+                                shape = shape,
+                            )
+                            .clickable { onSelect(bike) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = bike.name,
+                                    color = if (selected) c.accent else c.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                if (selected) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(c.accent)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Text(
+                                            text = "使用中",
+                                            color = c.onAccent,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "${bike.tireLabel} · 轮周长 ${bike.wheelMm} mm",
+                                color = c.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = LabelStyle.copy(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                        if (bikes.size > 1 && !selected) {
+                            Text(
+                                text = "删除",
+                                color = c.danger,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val next = bikes.filterNot { it.id == bike.id }
+                                        onSaveBikes(next, activeBikeId)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        val mmVal = mmInput.trim().toIntOrNull()
+        val valid = nameInput.isNotBlank() && mmVal != null && mmVal in 1000..3000
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text("添加单车档案", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        singleLine = true,
+                        label = { Text("车辆名称（如：小布折叠 / 爬坡车）") },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.accent,
+                            unfocusedBorderColor = c.borderSubtle,
+                            focusedTextColor = c.textPrimary,
+                            unfocusedTextColor = c.textPrimary,
+                            cursorColor = c.accent,
+                        ),
+                    )
+                    OutlinedTextField(
+                        value = tireInput,
+                        onValueChange = { tireInput = it },
+                        singleLine = true,
+                        label = { Text("外胎规格（如：700×28c / 20×1.5）") },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.accent,
+                            unfocusedBorderColor = c.borderSubtle,
+                            focusedTextColor = c.textPrimary,
+                            unfocusedTextColor = c.textPrimary,
+                            cursorColor = c.accent,
+                        ),
+                    )
+                    OutlinedTextField(
+                        value = mmInput,
+                        onValueChange = { mmInput = it.filter { ch -> ch.isDigit() }.take(4) },
+                        singleLine = true,
+                        label = { Text("车轮周长 mm（1000~3000）") },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.accent,
+                            unfocusedBorderColor = c.borderSubtle,
+                            focusedTextColor = c.textPrimary,
+                            unfocusedTextColor = c.textPrimary,
+                            cursorColor = c.accent,
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid,
+                    onClick = {
+                        val circM = (mmVal ?: 2096) / 1000.0
+                        val created = BikeProfile(
+                            id = "bike_${System.currentTimeMillis()}",
+                            name = nameInput.trim(),
+                            tireLabel = tireInput.trim().ifBlank { "${mmVal}mm" },
+                            wheelCircumferenceM = circM,
+                        )
+                        onSaveBikes(bikes + created, created.id)
+                        showAddDialog = false
+                    },
+                ) {
+                    Text(
+                        text = "保存并使用",
+                        color = if (valid) c.accent else c.textDisabled,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) {
+                    Text("取消", color = c.textSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
 private fun GpsDiagnosticsCard() {
     val c = BikeTheme.colors
     val context = LocalContext.current
@@ -467,6 +997,18 @@ private fun GpsDiagnosticsCard() {
             if (gps.bestAccuracyM > 0f) {
                 DiagnosticRow("定位精度", String.format(Locale.US, "±%.0f 米", gps.bestAccuracyM))
             }
+            DiagnosticRow(
+                label = "气压计海拔",
+                value = when {
+                    !state.barometerAvailable -> "无硬件气压计（使用 GPS）"
+                    state.pressureHpa != null && state.barometerCalibrated ->
+                        String.format(Locale.US, "%.1f hPa · 已融合校准", state.pressureHpa)
+                    state.pressureHpa != null ->
+                        String.format(Locale.US, "%.1f hPa · 等待 GPS 基准", state.pressureHpa)
+                    else -> "支持（骑行中自动融合）"
+                },
+                highlight = state.barometerAvailable,
+            )
 
             if ((gps.state == GpsUiState.SEARCHING || gps.state == GpsUiState.COARSE) &&
                 gps.satellites > 0 && gps.bestCn0DbHz <= 0f

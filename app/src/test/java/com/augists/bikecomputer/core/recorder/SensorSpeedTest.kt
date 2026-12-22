@@ -42,6 +42,19 @@ class SensorSpeedTest {
     }
 
     @Test
+    fun `轮速中断清除旧速度且重连不补算中断期间距离`() {
+        recorder.onSensorSpeed(10.0, 500L)
+        recorder.onSensorSpeed(10.0, 1_000L)
+        recorder.onSensorSpeedUnavailable(1_500L)
+        assertEquals(0.0, recorder.snapshot(1_500L).speedMps, 0.001)
+
+        recorder.onSensorSpeed(10.0, 5_000L)
+        assertEquals(5.0, recorder.snapshot(5_000L).distanceM, 0.001)
+        recorder.onSensorSpeed(10.0, 5_500L)
+        assertEquals(10.0, recorder.snapshot(5_500L).distanceM, 0.001)
+    }
+
+    @Test
     fun `GPS 正常出点时不重复累加距离`() {
         // 先给一个 GPS 点，建立"GPS 活跃"状态
         recorder.onFix(

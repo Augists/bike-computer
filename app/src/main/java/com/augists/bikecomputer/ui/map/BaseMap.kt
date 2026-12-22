@@ -108,6 +108,7 @@ fun BaseMap(
     fitTrack: Boolean = false,
     fitRoute: Boolean = false,
     position: LatLng? = center,
+    satellite: Boolean = false,
     controller: MapCameraController? = null,
     onUserGesture: () -> Unit = {},
 ) {
@@ -211,8 +212,8 @@ fun BaseMap(
         }
     }
 
-    // 监听日/夜模式切换并重建样式，确保底图压暗与轨迹/路线配色实时同步
-    LaunchedEffect(isNight) {
+    // 监听日/夜模式与矢量/卫星底图切换并重建样式，确保底图压暗与轨迹/路线配色实时同步
+    LaunchedEffect(isNight, satellite) {
         style = null
         val routeColor = if (isNight) "#56A8FF" else "#0A58FF"
         val trackColor = if (isNight) "#FF9500" else "#FF4D00"
@@ -223,7 +224,9 @@ fun BaseMap(
         mapView.getMapAsync { map ->
             val tk = BuildConfig.TIANDITU_TK
             if (!TiandituStyle.hasKey(tk)) return@getMapAsync
-            map.setStyle(Style.Builder().fromJson(TiandituStyle.build(tk, nightMode = isNight))) { loaded ->
+            map.setStyle(
+                Style.Builder().fromJson(TiandituStyle.build(tk, nightMode = isNight, satellite = satellite)),
+            ) { loaded ->
                 // 路线层（外描边 + 主色线）
                 loaded.addSource(GeoJsonSource(SOURCE_ROUTE, EMPTY))
                 loaded.addLayer(

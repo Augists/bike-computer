@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,6 +72,12 @@ import com.augists.bikecomputer.core.export.TcxExport
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.map.TiandituStyle
 import com.augists.bikecomputer.core.model.GpsHints
+import com.augists.bikecomputer.core.prefs.AppSettings
+import com.augists.bikecomputer.core.prefs.SettingsRepository
+import com.augists.bikecomputer.core.route.Route
+import com.augists.bikecomputer.core.route.RouteImportResult
+import com.augists.bikecomputer.core.route.RouteImporter
+import com.augists.bikecomputer.core.route.RoutePoint
 import com.augists.bikecomputer.ui.components.BikeIcons
 import com.augists.bikecomputer.ui.map.BaseMap
 import com.augists.bikecomputer.ui.map.MapControlStack
@@ -89,6 +96,8 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
     val c = BikeTheme.colors
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
+    val settingsRepo = remember { SettingsRepository(context) }
+    val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val scope = rememberCoroutineScope()
 
     // 用 Pair(loaded, ride) 区分初始查询加载中与确实不存在，消除进入页面时的文字闪屏
@@ -105,7 +114,9 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
     var renameInput by remember { mutableStateOf("") }
     var sharingPoster by remember { mutableStateOf(false) }
     var exportingFile by remember { mutableStateOf(false) }
+    var savingRoute by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+    var actionFeedbackIsError by remember { mutableStateOf(true) }
 
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         ScreenHeader(
@@ -230,7 +241,15 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
 
             // 轨迹预览与速度曲线
             if (points.size > 1) {
-                RideTrackReview(rideId, points, imperial)
+                RideTrackReview(
+                    rideId = rideId,
+                    points = points,
+                    imperial = imperial,
+                    satellite = settings.satelliteMap,
+                    onToggleSatellite = {
+                        scope.launch { settingsRepo.setSatelliteMap(!settings.satelliteMap) }
+                    },
+                )
             }
 
             // 3×2 精密指标格
@@ -244,7 +263,7 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                 imperial = imperial,
             )
 
-            SensorStatsCard(points)
+            SensorStatsCard(points, maxHrBpm = settings.maxHeartRateBpm)
 
             if (laps.isNotEmpty()) {
                 LapList(laps, imperial)
@@ -254,7 +273,7 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                 actionFeedback?.let { feedback ->
                     WarningBanner(
                         text = feedback,
-                        color = c.danger,
+                        color = if (actionFeedbackIsError) c.danger else c.success,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -266,7 +285,7 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                         busy = sharingPoster,
                         modifier = Modifier.weight(1f),
                         onShare = {
-                            if (sharingPoster || exportingFile) return@PosterShareButton
+                            if (sharingPoster || exportingFile || savingRoute) return@PosterShareButton
                             sharingPoster = true
                             actionFeedback = null
                             scope.launch {
@@ -285,6 +304,7 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                                 }
                                 sharingPoster = false
                                 res.onFailure {
+                                    actionFeedbackIsError = true
                                     actionFeedback = "生成或分享海报失败：${it.message ?: "请重试"}"
                                 }
                             }
@@ -294,9 +314,46 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                         busy = exportingFile,
                         modifier = Modifier.weight(1f),
                         onExport = {
-                            if (sharingPoster || exportingFile) return@ExportButton
+                            if (sharingPoster || exportingFile || savingRoute) return@ExportButton
                             actionFeedback = null
                             showExportDialog = true
+                        },
+                    )
+                }
+                if (points.size >= 2) {
+                    SaveAsRouteButton(
+                        busy = savingRoute,
+                        onSave = {
+                            if (sharingPoster || exportingFile || savingRoute) return@SaveAsRouteButton
+                            savingRoute = true
+                            actionFeedback = null
+                            scope.launch {
+                                val routeName = current.name.ifEmpty { Formatters.rideTitle(current.startedAtMs) }
+                                val route = Route(
+                                    id = java.util.UUID.randomUUID().toString(),
+                                    name = routeName,
+                                    points = points.map { RoutePoint(it.lat, it.lon, it.altitudeM) },
+                                )
+                                val saved = withContext(Dispatchers.IO) {
+                                    val result = RouteImporter.saveRoute(dao, route)
+                                    if (result is RouteImportResult.Success) {
+                                        dao.clearActiveRoute()
+                                        dao.setActiveRoute(result.id)
+                                    }
+                                    result
+                                }
+                                savingRoute = false
+                                when (saved) {
+                                    is RouteImportResult.Success -> {
+                                        actionFeedbackIsError = false
+                                        actionFeedback = "已存为当前跟随路线「$routeName」，回首页即可沿此路线复骑"
+                                    }
+                                    is RouteImportResult.Failure -> {
+                                        actionFeedbackIsError = true
+                                        actionFeedback = "转存路线失败：${saved.reason}"
+                                    }
+                                }
+                            }
                         },
                     )
                 }
@@ -392,6 +449,7 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                                 }
                                 exportingFile = false
                                 res.onFailure {
+                                    actionFeedbackIsError = true
                                     actionFeedback = "导出 GPX 失败：${it.message ?: "请重试"}"
                                 }
                             }
@@ -414,6 +472,7 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                                 }
                                 exportingFile = false
                                 res.onFailure {
+                                    actionFeedbackIsError = true
                                     actionFeedback = "导出 TCX 失败：${it.message ?: "请重试"}"
                                 }
                             }
@@ -524,16 +583,31 @@ private fun StatBox(label: String, value: String, unit: String, modifier: Modifi
 }
 
 @Composable
-private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, imperial: Boolean) {
+private fun RideTrackReview(
+    rideId: String,
+    points: List<TrackPointEntity>,
+    imperial: Boolean,
+    satellite: Boolean = false,
+    onToggleSatellite: () -> Unit = {},
+) {
     val c = BikeTheme.colors
     val timeline = remember(points) { RideTimeline(points) }
     var progress by rememberSaveable(rideId) { mutableFloatStateOf(0f) }
-    var showElevation by rememberSaveable(rideId) { mutableStateOf(false) }
+    val hasHeartRate = remember(points) { points.any { it.hrBpm > 0 } }
+    // 0 = 速度, 1 = 海拔, 2 = 心率
+    var chartMode by rememberSaveable(rideId) { mutableIntStateOf(0) }
+    val activeMode = if (chartMode == 2 && !hasHeartRate) 0 else chartMode
     val selectedIndex = timeline.nearestPoint(progress)
     val selectedPoint = points[selectedIndex]
     val selectedTime = Formatters.duration(timeline.elapsedMs(selectedIndex))
     val selectedSpeed = "${Formatters.speed(selectedPoint.speedMps, imperial)} ${Formatters.speedUnit(imperial)}"
     val selectedAlt = "${Formatters.elevation(selectedPoint.altitudeM, imperial)} ${Formatters.elevationUnit(imperial)}"
+    val selectedHr = if (selectedPoint.hrBpm > 0) "${selectedPoint.hrBpm} bpm" else "— bpm"
+    val selectedMetricText = when (activeMode) {
+        1 -> selectedAlt
+        2 -> selectedHr
+        else -> selectedSpeed
+    }
     val segmentStarts = remember(points) { points.trackSegmentStarts() }
 
     if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
@@ -557,8 +631,30 @@ private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, impe
                 followCenter = false,
                 fitTrack = true,
                 position = LatLng(selectedPoint.lat, selectedPoint.lon),
+                satellite = satellite,
                 controller = camera,
             )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (satellite) c.accent else c.surface.copy(alpha = 0.94f))
+                    .border(
+                        1.5.dp,
+                        if (satellite) c.accent else c.borderStrong,
+                        RoundedCornerShape(8.dp),
+                    )
+                    .clickable(onClick = onToggleSatellite)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = if (satellite) "卫星影像" else "标准地图",
+                    color = if (satellite) c.onAccent else c.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
             MapControlStack(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -576,15 +672,25 @@ private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, impe
     val chartShape = RoundedCornerShape(14.dp)
     val peakLabel: String
     val midLabel: String
-    if (showElevation) {
-        val minA = points.minOf { it.altitudeM }
-        val maxA = points.maxOf { it.altitudeM }.coerceAtLeast(minA + 1.0)
-        peakLabel = "${Formatters.elevation(maxA, imperial)} ${Formatters.elevationUnit(imperial)}"
-        midLabel = "${Formatters.elevation((minA + maxA) / 2.0, imperial)} ${Formatters.elevationUnit(imperial)}"
-    } else {
-        val maxS = points.maxOf { it.speedMps }.coerceAtLeast(1.0)
-        peakLabel = "${Formatters.speed(maxS, imperial)} ${Formatters.speedUnit(imperial)}"
-        midLabel = "${Formatters.speed(maxS * 0.5, imperial)} ${Formatters.speedUnit(imperial)}"
+    when (activeMode) {
+        1 -> {
+            val minA = points.minOf { it.altitudeM }
+            val maxA = points.maxOf { it.altitudeM }.coerceAtLeast(minA + 1.0)
+            peakLabel = "${Formatters.elevation(maxA, imperial)} ${Formatters.elevationUnit(imperial)}"
+            midLabel = "${Formatters.elevation((minA + maxA) / 2.0, imperial)} ${Formatters.elevationUnit(imperial)}"
+        }
+        2 -> {
+            val validHr = points.mapNotNull { it.hrBpm.takeIf { b -> b > 0 } }
+            val minH = (validHr.minOrNull() ?: 60).toDouble()
+            val maxH = (validHr.maxOrNull() ?: 180).toDouble().coerceAtLeast(minH + 10.0)
+            peakLabel = "${maxH.toInt()} bpm"
+            midLabel = "${((minH + maxH) / 2.0).toInt()} bpm"
+        }
+        else -> {
+            val maxS = points.maxOf { it.speedMps }.coerceAtLeast(1.0)
+            peakLabel = "${Formatters.speed(maxS, imperial)} ${Formatters.speedUnit(imperial)}"
+            midLabel = "${Formatters.speed(maxS * 0.5, imperial)} ${Formatters.speedUnit(imperial)}"
+        }
     }
 
     Column(
@@ -595,12 +701,17 @@ private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, impe
             .border(1.dp, c.borderSubtle, chartShape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
+        val lineColor = when (activeMode) {
+            1 -> c.info
+            2 -> c.danger
+            else -> c.accent
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 速度 / 海拔 切换胶囊
+            // 速度 / 海拔 / 心率 切换胶囊
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -608,12 +719,15 @@ private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, impe
                     .padding(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                ChartTabChip(label = "速度", selected = !showElevation) { showElevation = false }
-                ChartTabChip(label = "海拔", selected = showElevation) { showElevation = true }
+                ChartTabChip(label = "速度", selected = activeMode == 0) { chartMode = 0 }
+                ChartTabChip(label = "海拔", selected = activeMode == 1) { chartMode = 1 }
+                if (hasHeartRate) {
+                    ChartTabChip(label = "心率", selected = activeMode == 2) { chartMode = 2 }
+                }
             }
             Text(
-                text = "$selectedTime · ${if (showElevation) selectedAlt else selectedSpeed}",
-                color = if (showElevation) c.info else c.accent,
+                text = "$selectedTime · $selectedMetricText",
+                color = lineColor,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 style = LabelStyle.copy(fontFeatureSettings = "tnum"),
@@ -621,21 +735,29 @@ private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, impe
         }
         Spacer(Modifier.height(10.dp))
         val selection = rememberUpdatedState(selectedIndex)
-        val lineColor = if (showElevation) c.info else c.accent
         val gridColor = c.borderSubtle
         val axisColor = c.borderStrong
         val dotColor = c.textPrimary
 
         Box(Modifier.fillMaxWidth().height(114.dp)) {
             Box(Modifier.fillMaxSize().drawWithCache {
-                val minVal = if (showElevation) points.minOf { it.altitudeM } else 0.0
-                val maxVal = if (showElevation) {
-                    points.maxOf { it.altitudeM }.coerceAtLeast(minVal + 1.0)
-                } else {
-                    points.maxOf { it.speedMps }.coerceAtLeast(1.0)
+                val validHr = if (activeMode == 2) points.mapNotNull { it.hrBpm.takeIf { b -> b > 0 } } else emptyList()
+                val minVal = when (activeMode) {
+                    1 -> points.minOf { it.altitudeM }
+                    2 -> (validHr.minOrNull() ?: 60).toDouble()
+                    else -> 0.0
+                }
+                val maxVal = when (activeMode) {
+                    1 -> points.maxOf { it.altitudeM }.coerceAtLeast(minVal + 1.0)
+                    2 -> (validHr.maxOrNull() ?: 180).toDouble().coerceAtLeast(minVal + 10.0)
+                    else -> points.maxOf { it.speedMps }.coerceAtLeast(1.0)
                 }
                 val span = (maxVal - minVal).coerceAtLeast(1.0)
-                fun valueAt(i: Int) = if (showElevation) points[i].altitudeM else points[i].speedMps
+                fun valueAt(i: Int) = when (activeMode) {
+                    1 -> points[i].altitudeM
+                    2 -> if (points[i].hrBpm > 0) points[i].hrBpm.toDouble() else minVal
+                    else -> points[i].speedMps
+                }
                 fun plot(index: Int) = Offset(
                     x = timeline.progressAt(index) * size.width,
                     y = size.height * (1f - 0.88f * ((valueAt(index) - minVal) / span).toFloat().coerceIn(0f, 1f)),
@@ -720,7 +842,7 @@ private fun RideTrackReview(rideId: String, points: List<TrackPointEntity>, impe
             ),
             modifier = Modifier.fillMaxWidth().semantics {
                 contentDescription = "轨迹回看进度"
-                stateDescription = "$selectedTime，${if (showElevation) selectedAlt else selectedSpeed}"
+                stateDescription = "$selectedTime，$selectedMetricText"
             },
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -891,6 +1013,36 @@ private fun ExportButton(busy: Boolean, onExport: () -> Unit, modifier: Modifier
             color = if (busy) c.textSecondary else c.primaryActionText,
             fontSize = 15.sp,
             fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
+
+@Composable
+private fun SaveAsRouteButton(busy: Boolean, onSave: () -> Unit) {
+    val c = BikeTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(shape)
+            .background(c.surface)
+            .border(1.5.dp, c.borderStrong, shape)
+            .clickable(enabled = !busy, onClick = onSave),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = c.accent)
+        } else {
+            BikeIcons.Route(color = c.accent, size = 17.dp)
+        }
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = if (busy) "正在转存路线…" else "存为跟随路线（下次沿此路复骑）",
+            color = c.textPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
         )
     }
 }

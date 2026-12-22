@@ -1,6 +1,7 @@
 package com.augists.bikecomputer.core.recorder
 
 import com.augists.bikecomputer.core.geo.Geo
+import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.LapRecord
 import com.augists.bikecomputer.core.model.LocationFix
 import com.augists.bikecomputer.core.model.RidePhase
@@ -37,13 +38,12 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     private var lastFixElapsedMs = 0L
     /** 上一次传感器速度的时刻，用于积分距离 */
     private var lastSensorMs = 0L
-    private var lastAltitudeM = Double.NaN
 
     private val speedWindow = ArrayDeque<Double>()
     private var speedMps = 0.0
 
     private var altSmoothed = Double.NaN
-    private var altCounted = Double.NaN
+    private val elevation = ElevationTracker(config.ascentThresholdM)
 
     /** 每项是 [已骑行距离, 平滑后海拔]，用于算坡度 */
     private val gradeWindow = ArrayDeque<DoubleArray>()
@@ -112,12 +112,9 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         lastLon = Double.NaN
         lastFixElapsedMs = 0L
         lastSensorMs = 0L
-        lastAltitudeM = Double.NaN
         speedWindow.clear()
         speedMps = 0.0
-        altSmoothed = Double.NaN
-        altCounted = Double.NaN
-        gradeWindow.clear()
+        resetElevationBaseline()
         slowSinceMs = null
         fastSinceMs = null
         autoPaused = false
@@ -151,9 +148,12 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         pushSpeed(rawSpeed.coerceAtLeast(0.0))
 
         if (phase == RidePhase.RECORDING) {
+            if (stepM > config.maxStepM || elapsedMs - lastFixElapsedMs > GpsStatus.STALE_AFTER_MS) {
+                resetElevationBaseline()
+            }
             if (stepM >= config.minStepM && stepM <= config.maxStepM) {
                 distanceM += stepM
-                updateElevation(fix.altitudeM, distanceM)
+                updateElevation(fix.altitudeM, distanceM, stepM)
             }
             if (speedMps > maxSpeedMps) maxSpeedMps = speedMps
             if (speedMps > lapMaxSpeed) lapMaxSpeed = speedMps
@@ -179,7 +179,6 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         lastLat = fix.lat
         lastLon = fix.lon
         lastFixElapsedMs = elapsedMs
-        lastAltitudeM = fix.altitudeM
         return events
     }
 
@@ -231,9 +230,21 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         return events
     }
 
+    fun onSensorSpeedUnavailable(elapsedMs: Long) {
+        if (lastSensorMs == 0L) return
+        lastSensorMs = 0L
+        if (lastFixElapsedMs == 0L || elapsedMs - lastFixElapsedMs >= GPS_PREFERRED_WINDOW_MS) {
+            speedWindow.clear()
+            speedMps = 0.0
+            slowSinceMs = null
+            fastSinceMs = null
+        }
+    }
+
     fun pause(elapsedMs: Long) {
         if (phase != RidePhase.RECORDING) return
         phase = RidePhase.PAUSED
+        resetElevationBaseline()
         autoPaused = false
         slowSinceMs = null
         fastSinceMs = null
@@ -370,6 +381,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
             fastSinceMs = null
             if (phase == RidePhase.RECORDING && elapsedMs - since >= config.autoPauseDelayMs) {
                 phase = RidePhase.PAUSED
+                resetElevationBaseline()
                 autoPaused = true
                 slowSinceMs = null
                 events += RecorderEvent.AUTO_PAUSED
@@ -389,23 +401,18 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         }
     }
 
-    private fun updateElevation(altitude: Double, distance: Double) {
+    private fun resetElevationBaseline() {
+        elevation.reset()
+        altSmoothed = Double.NaN
+        gradeWindow.clear()
+    }
+
+    private fun updateElevation(altitude: Double, distance: Double, stepM: Double) {
         if (!altitude.isFinite() || altitude == 0.0) return
         altSmoothed = if (altSmoothed.isNaN()) altitude
         else altSmoothed + 0.25 * (altitude - altSmoothed)
-        if (altCounted.isNaN()) altCounted = altSmoothed
-
-        val delta = altSmoothed - altCounted
-        when {
-            delta >= config.ascentThresholdM -> {
-                ascentM += delta
-                altCounted = altSmoothed
-            }
-            delta <= -config.ascentThresholdM -> {
-                descentM += -delta
-                altCounted = altSmoothed
-            }
-        }
+        val change = elevation.add(altitude, stepM)
+        if (change > 0) ascentM += change else descentM -= change
 
         gradeWindow.addLast(doubleArrayOf(distance, altSmoothed))
         while (gradeWindow.size > 1 &&

@@ -425,4 +425,38 @@ class HudScreenshotTest {
             )
         }
     }
+
+    @Test
+    fun recordingCustomCompactHud() {
+        render("18-recording-compact-custom.png") {
+            RidingContent(
+                state = UiRideState(
+                    phase = RidePhase.RECORDING,
+                    snapshot = runningSnapshot,
+                    gps = gpsReady,
+                    sensors = com.augists.bikecomputer.core.ble.BleSensorState(
+                        connectedAddress = "00:11:22:33:44:55",
+                        connectedName = "HR Strap",
+                        heartRateBpm = 156,
+                        cadenceRpm = 90,
+                    ),
+                ),
+                imperial = false,
+                locked = false,
+                onUnlock = {},
+                onPause = {},
+                onResume = {},
+                onLap = {},
+                onStop = {},
+                wallClock = "17:45",
+                hudFields = listOf(
+                    com.augists.bikecomputer.core.model.HudField.DISTANCE,
+                    com.augists.bikecomputer.core.model.HudField.HEART_RATE,
+                    com.augists.bikecomputer.core.model.HudField.GRADE,
+                    com.augists.bikecomputer.core.model.HudField.ALTITUDE,
+                ),
+                hudCompactMode = true,
+            )
+        }
+    }
 }

@@ -2,6 +2,7 @@ package com.augists.bikecomputer.ui.record
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,7 +43,12 @@ import java.util.Locale
  * 手动拖动地图时自动解除跟随，不会每秒把视野拉回；点「归位」即可重新锁定当前位置。
  */
 @Composable
-internal fun MapPage(state: UiRideState, imperial: Boolean = false) {
+internal fun MapPage(
+    state: UiRideState,
+    imperial: Boolean = false,
+    satellite: Boolean = false,
+    onToggleSatellite: () -> Unit = {},
+) {
     val c = BikeTheme.colors
     val shape = RoundedCornerShape(14.dp)
     val camera = rememberMapCameraController()
@@ -86,6 +92,7 @@ internal fun MapPage(state: UiRideState, imperial: Boolean = false) {
                     trackSegmentStarts = state.liveTrackSegmentStarts,
                     interactive = true,
                     followCenter = following,
+                    satellite = satellite,
                     controller = camera,
                     onUserGesture = { following = false },
                 )
@@ -98,9 +105,10 @@ internal fun MapPage(state: UiRideState, imperial: Boolean = false) {
 
             // 左上角路线状态徽章
             state.routeProgress?.let { progress ->
+                val offText = "${Formatters.elevation(progress.offRouteM, imperial)} ${Formatters.elevationUnit(imperial)}"
                 val statusText = when {
                     progress.onRoute -> "在路线上 · ${(progress.fraction * 100).toInt()}%"
-                    else -> "偏离 ${progress.offRouteM.toInt()} m"
+                    else -> "偏离 $offText"
                 }
                 val bg = if (progress.onRoute) c.bannerBg else c.danger
                 val fg = if (progress.onRoute) c.bannerText else c.onAccent
@@ -117,6 +125,31 @@ internal fun MapPage(state: UiRideState, imperial: Boolean = false) {
                         color = fg,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            // 右上角矢量 / 卫星底图一键切换胶囊
+            if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (satellite) c.accent else c.surface.copy(alpha = 0.94f))
+                        .border(
+                            1.5.dp,
+                            if (satellite) c.accent else c.borderStrong,
+                            RoundedCornerShape(8.dp),
+                        )
+                        .clickable(onClick = onToggleSatellite)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = if (satellite) "卫星影像" else "标准地图",
+                        color = if (satellite) c.onAccent else c.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
                     )
                 }
             }

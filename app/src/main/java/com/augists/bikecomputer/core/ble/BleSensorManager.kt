@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -18,6 +19,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,27 +35,6 @@ data class DiscoveredSensor(
     val hasCsc: Boolean,
     val hasHeartRate: Boolean,
 )
-
-/** 传感器实时状态，UI 只依赖这个。 */
-data class BleSensorState(
-    val supported: Boolean = true,
-    val scanning: Boolean = false,
-    val connectedAddress: String? = null,
-    val connectedName: String? = null,
-    /** 是否拿到了速度/踏频数据服务 */
-    val cscReady: Boolean = false,
-    /** 是否拿到了心率服务 */
-    val hrReady: Boolean = false,
-    val speedMps: Double? = null,
-    val cadenceRpm: Int? = null,
-    val heartRateBpm: Int? = null,
-    /** 最近一次收到数据的时刻（墙钟），用于判断数据是否还新鲜 */
-    val lastUpdateMs: Long = 0L,
-    /** 连接/订阅失败等错误，给界面显示 */
-    val lastError: String? = null,
-) {
-    val connected: Boolean get() = connectedAddress != null
-}
 
 /**
  * BLE 传感器（速度/踏频 CSC 0x1816、心率 0x180D）。
@@ -78,6 +59,14 @@ class BleSensorManager(private val context: Context) {
     private var gatt: BluetoothGatt? = null
     private var wheelCircumferenceM = CscCalculator.DEFAULT_WHEEL_CIRCUMFERENCE_M
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val setupTimeout = Runnable { closeConnection("连接传感器超时，请重新扫描连接") }
+    private val expiryCheck = Runnable { refreshReadings() }
+    private var measurements = emptyMap<UUID, BluetoothGattCharacteristic>()
+    private val subscriptions = GattSubscriptionQueue(
+        write = ::writeSubscription,
+        onResult = ::onSubscriptionResult,
+        onComplete = ::finishSubscriptions,
+    )
     private val scanTimeoutRunnable = Runnable {
         if (_state.value.scanning) {
             log("扫描超时自动停止")
@@ -95,23 +84,25 @@ class BleSensorManager(private val context: Context) {
     fun isSupported(): Boolean =
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
 
-    fun hasPermission(): Boolean {
-        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            @Suppress("DEPRECATION")
-            listOf(Manifest.permission.BLUETOOTH, Manifest.permission.BLUETOOTH_ADMIN)
-        }
-        return needed.all {
+    fun hasPermission(): Boolean =
+        requiredPermissions().all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
-    }
 
     fun requiredPermissions(): List<String> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
     } else {
+        listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    private fun hasConnectPermission(): Boolean {
         @Suppress("DEPRECATION")
-        listOf(Manifest.permission.BLUETOOTH, Manifest.permission.BLUETOOTH_ADMIN)
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Manifest.permission.BLUETOOTH_CONNECT
+        } else {
+            Manifest.permission.BLUETOOTH
+        }
+        return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
 
     fun setWheelCircumference(meters: Double) {
@@ -120,9 +111,11 @@ class BleSensorManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startScan() {
+        if (_state.value.scanning) return
         if (!hasPermission()) {
             log("扫描被拒绝：缺少蓝牙权限")
-            _state.update { it.copy(lastError = "缺少蓝牙权限，请在系统设置中开启附近设备权限") }
+            val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "附近设备" else "定位"
+            _state.update { it.copy(lastError = "扫描需要${permission}权限，请在系统设置中授权") }
             return
         }
         if (!isSupported()) {
@@ -171,18 +164,21 @@ class BleSensorManager(private val context: Context) {
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (!_state.value.scanning) return
             val record = result.scanRecord ?: return
             val services = record.serviceUuids?.map { it.uuid } ?: emptyList()
             val hasCsc = services.contains(CSC_SERVICE)
             val hasHr = services.contains(HR_SERVICE)
             val rawName = record.deviceName
-                ?: if (hasPermission()) runCatching { result.device.name }.getOrNull() else null
-            // Apple Watch 广播心率时不保证把 0x180D 放进广播包，
-            // 所以不能只看服务 UUID，否则手表根本不显示。
+                ?: if (hasConnectPermission()) runCatching { result.device.name }.getOrNull() else null
+            // 一些心率播发设备不在广告包中列出服务，连接后再验证。
             if (!SensorFilter.shouldShow(rawName, hasCsc, hasHr, includeAllDevices)) return
             val address = result.device.address ?: return
-            val name = rawName
-                ?: if (hasCsc) "速度/踏频传感器" else "心率传感器"
+            val name = rawName ?: when {
+                hasCsc -> "速度/踏频传感器"
+                hasHr -> "心率传感器"
+                else -> "未命名蓝牙设备"
+            }
             val sensor = DiscoveredSensor(address, name, hasCsc, hasHr)
             _found.update { current ->
                 if (current.any { it.address == address }) {
@@ -194,6 +190,7 @@ class BleSensorManager(private val context: Context) {
         }
 
         override fun onScanFailed(errorCode: Int) {
+            if (!_state.value.scanning) return
             log("扫描失败 errorCode=$errorCode")
             mainHandler.removeCallbacks(scanTimeoutRunnable)
             _state.update { it.copy(scanning = false, lastError = "蓝牙扫描失败，请重试（$errorCode）") }
@@ -202,24 +199,22 @@ class BleSensorManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun connect(address: String, name: String) {
-        if (!hasPermission()) {
-            log("连接被拒绝：缺少蓝牙权限")
+        if (!hasConnectPermission()) {
+            _state.update { it.copy(lastError = "缺少蓝牙权限，请开启附近设备权限") }
             return
         }
-        val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return
+        val device = runCatching { adapter?.takeIf { it.isEnabled }?.getRemoteDevice(address) }.getOrNull()
+        if (device == null) {
+            _state.update { it.copy(lastError = "找不到传感器，请确认蓝牙已开启并重新扫描") }
+            return
+        }
         stopScan()
         disconnect()
-        CscCalculator.reset()
         _state.update {
             it.copy(
                 connectedAddress = address,
                 connectedName = name,
-                cscReady = false,
-                hrReady = false,
-                speedMps = null,
-                cadenceRpm = null,
-                heartRateBpm = null,
-                lastError = null,
+                phase = BleConnectionPhase.CONNECTING,
             )
         }
         val result = runCatching {
@@ -231,92 +226,72 @@ class BleSensorManager(private val context: Context) {
         gatt = result.getOrNull()
         if (gatt == null) {
             log("connectGatt 失败：${result.exceptionOrNull()?.message}")
-            _state.update {
-                it.copy(connectedAddress = null, connectedName = null, lastError = "连接传感器失败，请重试")
-            }
+            closeConnection("连接传感器失败，请重试")
         } else {
-            log("连接传感器 $name($address)")
+            mainHandler.postDelayed(setupTimeout, SETUP_TIMEOUT_MS)
         }
     }
 
+    fun disconnect() = closeConnection()
+
     @SuppressLint("MissingPermission")
-    fun disconnect() {
+    private fun closeConnection(error: String? = null) {
         val previous = gatt
         gatt = null
+        mainHandler.removeCallbacks(setupTimeout)
+        mainHandler.removeCallbacks(expiryCheck)
+        subscriptions.clear()
+        measurements = emptyMap()
         runCatching { previous?.disconnect() }
         runCatching { previous?.close() }
         CscCalculator.reset()
-        _state.update {
-            it.copy(
-                connectedAddress = null,
-                connectedName = null,
-                cscReady = false,
-                hrReady = false,
-                speedMps = null,
-                cadenceRpm = null,
-                heartRateBpm = null,
-            )
-        }
+        _state.update { BleSensorState(supported = it.supported, scanning = it.scanning, lastError = error) }
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (this@BleSensorManager.gatt !== gatt) return
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                log("已连接，开始发现服务")
-                runCatching { gatt.discoverServices() }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                log("连接断开 status=$status")
-                // 断连后必须释放底层 GATT 客户端句柄，防止耗尽系统上限导致后续无法连接
-                this@BleSensorManager.gatt = null
-                runCatching { gatt.close() }
-                CscCalculator.reset()
-                _state.update {
-                    it.copy(
-                        connectedAddress = null,
-                        connectedName = null,
-                        cscReady = false,
-                        hrReady = false,
-                        speedMps = null,
-                        cadenceRpm = null,
-                        heartRateBpm = null,
-                    )
+            when {
+                status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED -> {
+                    closeConnection("传感器连接已断开，可重新扫描连接（$status）")
+                }
+                newState == BluetoothProfile.STATE_CONNECTED -> {
+                    _state.update { it.copy(phase = BleConnectionPhase.SUBSCRIBING) }
+                    if (!runCatching { gatt.discoverServices() }.getOrDefault(false)) {
+                        closeConnection("无法读取传感器服务，请重新连接")
+                    }
                 }
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (this@BleSensorManager.gatt !== gatt) return
+            if (this@BleSensorManager.gatt !== gatt || measurements.isNotEmpty()) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                log("服务发现失败 status=$status")
-                _state.update { it.copy(lastError = "连接成功但读取服务失败（status=$status）") }
+                closeConnection("无法读取传感器服务，请重新连接（$status）")
                 return
             }
             val csc = gatt.getService(CSC_SERVICE)?.getCharacteristic(CSC_MEASUREMENT)
             val hr = gatt.getService(HR_SERVICE)?.getCharacteristic(HR_MEASUREMENT)
 
             if (csc == null && hr == null) {
-                // 连上了但没有标准服务：多半是连错了设备，或者手表没在广播
                 val hint = if (SensorFilter.isAppleWatch(_state.value.connectedName)) {
-                    "这台设备没有心率服务。Apple Watch 需要先在手表上开始「体能训练」，" +
-                        "并在 iPhone 的 Watch App → 体能训练 → 打开「广播心率」"
+                    "未发现标准心率服务。请在兼容应用中启动 Apple Watch 心率播发，再连接播发端。"
                 } else {
-                    "这个设备没有提供标准心率/速度服务，换一个试试"
+                    "设备没有提供标准心率或速度／踏频服务"
                 }
-                log("连接成功但没有可用服务：${_state.value.connectedName}")
-                _state.update { it.copy(lastError = hint) }
-                runCatching { gatt.disconnect() }
+                closeConnection(hint)
                 return
             }
 
-            if (csc != null) enableNotifications(gatt, csc)
-            if (hr != null) enableNotifications(gatt, hr)
-            _state.update {
-                it.copy(cscReady = csc != null, hrReady = hr != null, lastError = null)
-            }
-            log("服务就绪 csc=${csc != null} hr=${hr != null}")
+            measurements = listOfNotNull(csc, hr).associateBy { it.uuid }
+            subscriptions.start(measurements.keys.toList())
+        }
+
+        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (this@BleSensorManager.gatt !== gatt || descriptor.uuid != CCCD) return
+            subscriptions.onWriteComplete(descriptor.characteristic.uuid, status == BluetoothGatt.GATT_SUCCESS)
         }
 
         override fun onCharacteristicChanged(
@@ -341,42 +316,85 @@ class BleSensorManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun enableNotifications(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-        runCatching {
-            gatt.setCharacteristicNotification(characteristic, true)
-            val descriptor = characteristic.getDescriptor(CCCD) ?: return@runCatching
+    private fun writeSubscription(uuid: UUID): Boolean {
+        val gatt = gatt ?: return false
+        val characteristic = measurements[uuid] ?: return false
+        val descriptor = characteristic.getDescriptor(CCCD) ?: return false
+        val value = when {
+            characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 ->
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 ->
+                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            else -> return false
+        }
+        return runCatching {
+            if (!gatt.setCharacteristicNotification(characteristic, true)) return@runCatching false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                gatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
-                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                descriptor.value = value
                 @Suppress("DEPRECATION")
                 gatt.writeDescriptor(descriptor)
             }
-        }.onFailure { log("订阅失败 ${characteristic.uuid}: ${it.message}") }
+        }.getOrDefault(false)
+    }
+
+    private fun onSubscriptionResult(uuid: UUID, success: Boolean) {
+        _state.update {
+            if (success) {
+                it.copy(cscReady = it.cscReady || uuid == CSC_MEASUREMENT, hrReady = it.hrReady || uuid == HR_MEASUREMENT)
+            } else {
+                val label = if (uuid == HR_MEASUREMENT) "心率" else "速度／踏频"
+                it.copy(lastError = "$label 数据订阅失败，可重新连接")
+            }
+        }
+    }
+
+    private fun finishSubscriptions() {
+        mainHandler.removeCallbacks(setupTimeout)
+        val state = _state.value
+        if (state.cscReady || state.hrReady) {
+            _state.update { it.copy(phase = BleConnectionPhase.SUBSCRIBED) }
+        } else {
+            closeConnection("无法订阅传感器数据，请重新连接")
+        }
     }
 
     private fun handleValue(uuid: UUID, value: ByteArray) {
+        val now = SystemClock.elapsedRealtime()
         when (uuid) {
             CSC_MEASUREMENT -> {
+                if (!_state.value.cscReady) return
                 val sample = CscCalculator.onMeasurement(value, wheelCircumferenceM)
                 if (sample.speedMps == null && sample.cadenceRpm == null) return
                 _state.update {
                     it.copy(
                         speedMps = sample.speedMps ?: it.speedMps,
                         cadenceRpm = sample.cadenceRpm ?: it.cadenceRpm,
-                        lastUpdateMs = System.currentTimeMillis(),
+                        speedUpdatedAtMs = if (sample.speedMps != null) now else it.speedUpdatedAtMs,
+                        cadenceUpdatedAtMs = if (sample.cadenceRpm != null) now else it.cadenceUpdatedAtMs,
                     )
                 }
             }
 
             HR_MEASUREMENT -> {
+                if (!_state.value.hrReady) return
                 val bpm = HeartRateParser.parse(value) ?: return
                 _state.update {
-                    it.copy(heartRateBpm = bpm, lastUpdateMs = System.currentTimeMillis())
+                    it.copy(heartRateBpm = bpm, heartRateUpdatedAtMs = now)
                 }
             }
         }
+        refreshReadings()
+    }
+
+    private fun refreshReadings() {
+        val now = SystemClock.elapsedRealtime()
+        _state.update { it.freshReadings(now) }
+        mainHandler.removeCallbacks(expiryCheck)
+        val expiry = _state.value.nextReadingExpiryMs() ?: return
+        mainHandler.postDelayed(expiryCheck, (expiry - now).coerceAtLeast(1L))
     }
 
     private fun log(message: String) = Log.i(TAG, message)
@@ -384,6 +402,7 @@ class BleSensorManager(private val context: Context) {
     companion object {
         private const val TAG = "BleSensor"
         private const val SCAN_TIMEOUT_MS = 15_000L
+        private const val SETUP_TIMEOUT_MS = 20_000L
         private val CSC_SERVICE: UUID = UUID.fromString("00001816-0000-1000-8000-00805f9b34fb")
         private val CSC_MEASUREMENT: UUID = UUID.fromString("00002a5b-0000-1000-8000-00805f9b34fb")
         private val HR_SERVICE: UUID = UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb")

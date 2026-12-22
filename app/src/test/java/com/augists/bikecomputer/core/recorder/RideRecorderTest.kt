@@ -189,18 +189,47 @@ class RideRecorderTest {
     }
 
     @Test
-    fun `爬升按三米阈值累计`() {
+    fun `持续百分之三缓坡可累计且暂停后不跨段计算高度差`() {
         val recorder = started()
-        var lat = baseLat
-        var t = 0L
-        var altitude = 100.0
-        repeat(20) {
-            recorder.onFix(fix(lat, baseLon, 3.0, t, altitude = altitude), t)
-            lat += degForMeters(3.0)
-            altitude += 5.0
-            t += 1000
+        fun segment(offset: Int, height: Double, slope: Double) {
+            repeat(401) { i ->
+                val t = (offset + i) * 1000L
+                recorder.onFix(fix(baseLat + degForMeters((offset + i) * 5.0), baseLon,
+                    5.0, t, altitude = height + slope * i * 5.0), t)
+            }
         }
-        assertTrue("ascent=${recorder.snapshot(t).ascentM}", recorder.snapshot(t).ascentM > 20.0)
+        segment(0, 100.0, 0.03)
+        val ascent = recorder.snapshot(400000).ascentM
+        assertTrue("ascent=$ascent", ascent in 55.0..60.0)
+        recorder.pause(401000)
+        recorder.resume(409000)
+        segment(410, 230.0, 0.0)
+        assertEquals(ascent, recorder.snapshot(810000).ascentM, 0.01)
+    }
+
+    @Test
+    fun `平路连续漂移和孤立尖刺不产生爬升或下降`() {
+        val tracker = ElevationTracker(RideConfig().ascentThresholdM)
+        repeat(4000) { i ->
+            val altitude = if (i % 101 == 0) 200.0 else 50.0 + 9 * kotlin.math.sin(i / 6.0)
+            assertEquals(0.0, tracker.add(altitude, 2.0), 0.0)
+        }
+    }
+
+    @Test
+    fun `往返长坡同时保留上升下降且忽略无效读数`() {
+        val tracker = ElevationTracker(6.0)
+        var up = 0.0
+        var down = 0.0
+        repeat(900) { i ->
+            val h = 50.0 + minOf(i, 800 - i).coerceIn(0, 300) * 0.2
+            tracker.add(Double.NaN, 5.0)
+            tracker.add(0.0, 5.0)
+            val delta = tracker.add(h, 5.0)
+            if (delta > 0) up += delta else down -= delta
+        }
+        assertEquals(60.0, up, 1.0)
+        assertEquals(60.0, down, 1.0)
     }
 
     @Test

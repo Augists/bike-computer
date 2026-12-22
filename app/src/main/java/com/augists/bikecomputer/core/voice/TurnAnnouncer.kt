@@ -4,7 +4,7 @@ import com.augists.bikecomputer.core.route.RouteProgress
 import com.augists.bikecomputer.core.route.TurnDirection
 
 /** 播报时机。 */
-enum class TurnCue { FAR, NEAR, NOW }
+enum class TurnCue { FAR, NEAR, NOW, ARRIVED }
 
 data class Announcement(
     val cue: TurnCue,
@@ -27,8 +27,17 @@ class TurnAnnouncer(
     /** 当前正在播报的转向点（用距起点的距离标识），换了就重置 */
     private var currentManeuverAt = Double.NaN
     private val announced = mutableSetOf<TurnCue>()
+    private var arrivalAnnounced = false
 
     fun onProgress(progress: RouteProgress): Announcement? {
+        if (!arrivalAnnounced && progress.remainingM <= 30.0 && progress.fraction >= 0.92) {
+            arrivalAnnounced = true
+            return Announcement(
+                cue = TurnCue.ARRIVED,
+                direction = TurnDirection.RIGHT,
+                meters = progress.remainingM.toInt().coerceAtLeast(0),
+            )
+        }
         val maneuver = progress.nextManeuver ?: return null
 
         if (maneuver.distanceFromStartM != currentManeuverAt) {
@@ -54,18 +63,37 @@ class TurnAnnouncer(
     fun reset() {
         currentManeuverAt = Double.NaN
         announced.clear()
+        arrivalAnnounced = false
     }
 }
 
 /** 把播报内容转成一句话。单独拆出来方便测试和以后接多语言。 */
 object AnnouncementText {
     fun toSentence(announcement: Announcement): String {
+        if (announcement.cue == TurnCue.ARRIVED) return "即将到达路线终点"
         val turn = if (announcement.direction == TurnDirection.RIGHT) "右转" else "左转"
         return when (announcement.cue) {
             TurnCue.FAR -> "前方 ${roundToTen(announcement.meters)} 米$turn"
             TurnCue.NEAR -> "注意，前方 ${announcement.meters} 米$turn"
             TurnCue.NOW -> turn
+            TurnCue.ARRIVED -> "即将到达路线终点"
         }
+    }
+
+    /** 计圈完成语音播报：简短播报圈号、本圈距离与均速。 */
+    fun lapCompleted(
+        lapIndex: Int,
+        distanceM: Double,
+        avgSpeedMps: Double,
+        imperial: Boolean = false,
+    ): String {
+        val dist = if (imperial) distanceM / 1609.344 else distanceM / 1000.0
+        val distUnit = if (imperial) "英里" else "公里"
+        val speed = if (imperial) avgSpeedMps * 2.236936 else avgSpeedMps * 3.6
+        val speedUnit = if (imperial) "英里每小时" else "公里每小时"
+        val distText = String.format(java.util.Locale.US, "%.1f", dist)
+        val speedText = String.format(java.util.Locale.US, "%.1f", speed)
+        return "完成第 $lapIndex 圈，距离 $distText $distUnit，均速 $speedText $speedUnit"
     }
 
     private fun roundToTen(meters: Int): Int {

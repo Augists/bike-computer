@@ -95,7 +95,7 @@ internal fun RoutePage(state: UiRideState, imperial: Boolean) {
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            DeviationBadge(progress)
+            DeviationBadge(progress, imperial = imperial)
         }
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
@@ -202,14 +202,14 @@ internal fun TurnStrip(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = "${progress.distanceToNextM.toInt()}",
+                    text = Formatters.elevation(progress.distanceToNextM, imperial),
                     color = c.bannerText,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold,
                     style = LabelStyle.copy(fontFeatureSettings = "tnum"),
                 )
                 Text(
-                    text = " m",
+                    text = " ${Formatters.elevationUnit(imperial)}",
                     color = c.bannerText.copy(alpha = 0.75f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -282,13 +282,14 @@ private fun TurnArrow(direction: TurnDirection, color: Color, modifier: Modifier
 }
 
 @Composable
-private fun DeviationBadge(progress: RouteProgress) {
+private fun DeviationBadge(progress: RouteProgress, imperial: Boolean = false) {
     val c = BikeTheme.colors
     val off = progress.offRouteM
+    val offText = "${Formatters.elevation(off, imperial)} ${Formatters.elevationUnit(imperial)}"
     val (text, color) = when {
         progress.onRoute -> "在路线上" to c.success
-        off < 150 -> "偏离 ${off.toInt()} m" to c.warning
-        else -> "偏离 ${off.toInt()} m" to c.danger
+        off < 150 -> "偏离 $offText" to c.warning
+        else -> "偏离 $offText" to c.danger
     }
     Box(
         modifier = Modifier

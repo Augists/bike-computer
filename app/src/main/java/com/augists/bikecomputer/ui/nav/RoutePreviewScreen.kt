@@ -4,20 +4,25 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,8 +40,15 @@ import com.augists.bikecomputer.BuildConfig
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.map.TiandituStyle
+import com.augists.bikecomputer.core.prefs.AppSettings
+import com.augists.bikecomputer.core.prefs.SettingsRepository
+import com.augists.bikecomputer.core.route.Route
 import com.augists.bikecomputer.core.route.RouteCodec
+import com.augists.bikecomputer.core.route.RouteImportResult
+import com.augists.bikecomputer.core.route.RouteImporter
 import com.augists.bikecomputer.core.route.RoutePoint
+import com.augists.bikecomputer.core.route.RouteReverser
+import com.augists.bikecomputer.ui.components.BikeIcons
 import com.augists.bikecomputer.ui.history.ScreenHeader
 import com.augists.bikecomputer.ui.map.BaseMap
 import com.augists.bikecomputer.ui.map.MapControlStack
@@ -61,16 +73,64 @@ fun RoutePreviewScreen(
     val c = BikeTheme.colors
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
+    val settingsRepo = remember { SettingsRepository(context) }
+    val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val scope = rememberCoroutineScope()
+    var activePreviewId by remember(routeId) { mutableStateOf(routeId) }
+    var reversing by remember { mutableStateOf(false) }
     val routes by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = null)
-    val route = routes?.firstOrNull { it.id == routeId }
+    val route = routes?.firstOrNull { it.id == activePreviewId }
 
     val points: List<RoutePoint> = remember(route?.id) {
         route?.let { runCatching { RouteCodec.decode(it.pointsBlob) }.getOrNull() } ?: emptyList()
     }
 
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
-        ScreenHeader(title = "路线预览", onBack = onBack)
+        ScreenHeader(
+            title = "路线预览",
+            onBack = onBack,
+            action = if (route != null && points.size >= 2) {
+                {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.surface)
+                            .border(1.5.dp, c.borderSubtle, RoundedCornerShape(10.dp))
+                            .clickable(enabled = !reversing) {
+                                reversing = true
+                                scope.launch {
+                                    val reversed = RouteReverser.reverse(
+                                        Route(route.id, route.name, points),
+                                    )
+                                    val saved = withContext(Dispatchers.IO) {
+                                        val res = RouteImporter.saveRoute(dao, reversed)
+                                        if (res is RouteImportResult.Success) {
+                                            dao.clearActiveRoute()
+                                            dao.setActiveRoute(res.id)
+                                        }
+                                        res
+                                    }
+                                    reversing = false
+                                    if (saved is RouteImportResult.Success) {
+                                        activePreviewId = saved.id
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        BikeIcons.Reverse(color = c.accent, size = 15.dp)
+                        Text(
+                            text = if (reversing) "处理中" else "返程",
+                            color = c.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            } else null,
+        )
 
         if (routes == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -122,8 +182,32 @@ fun RoutePreviewScreen(
                         interactive = true,
                         followCenter = false,
                         fitRoute = true,
+                        satellite = settings.satelliteMap,
                         controller = camera,
                     )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (settings.satelliteMap) c.accent else c.surface.copy(alpha = 0.94f))
+                            .border(
+                                1.5.dp,
+                                if (settings.satelliteMap) c.accent else c.borderStrong,
+                                RoundedCornerShape(8.dp),
+                            )
+                            .clickable {
+                                scope.launch { settingsRepo.setSatelliteMap(!settings.satelliteMap) }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = if (settings.satelliteMap) "卫星影像" else "标准地图",
+                            color = if (settings.satelliteMap) c.onAccent else c.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
                     MapControlStack(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)

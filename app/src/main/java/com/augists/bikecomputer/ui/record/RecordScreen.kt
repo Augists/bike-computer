@@ -80,6 +80,7 @@ import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.model.GpsHints
 import com.augists.bikecomputer.core.model.GpsStatus
 import com.augists.bikecomputer.core.model.GpsUiState
+import com.augists.bikecomputer.core.model.HudField
 import com.augists.bikecomputer.core.model.RidePhase
 import com.augists.bikecomputer.core.model.RideSnapshot
 import com.augists.bikecomputer.core.prefs.AppSettings
@@ -90,6 +91,7 @@ import com.augists.bikecomputer.service.UiRideState
 import com.augists.bikecomputer.ui.components.BikeIcons
 import com.augists.bikecomputer.ui.theme.BikeTheme
 import com.augists.bikecomputer.ui.theme.HudNumber
+import com.augists.bikecomputer.ui.theme.HudNumberMedium
 import com.augists.bikecomputer.ui.theme.HudNumberSmall
 import com.augists.bikecomputer.ui.theme.LabelStyle
 import kotlinx.coroutines.launch
@@ -327,6 +329,13 @@ fun RecordScreen(
                 onToggleNightMode = toggleNight,
                 batteryPercent = batteryPercent,
                 wallClock = wallClock,
+                hudFields = settings.hudFields,
+                hudCompactMode = settings.hudCompactMode,
+                satelliteMap = settings.satelliteMap,
+                onToggleSatellite = {
+                    scope.launch { settingsRepository.setSatelliteMap(!settings.satelliteMap) }
+                    Unit
+                },
             )
         }
     }
@@ -843,6 +852,10 @@ internal fun RidingContent(
     onToggleNightMode: () -> Unit = {},
     batteryPercent: Int? = null,
     wallClock: String? = null,
+    hudFields: List<HudField> = HudField.DEFAULTS,
+    hudCompactMode: Boolean = false,
+    satelliteMap: Boolean = false,
+    onToggleSatellite: () -> Unit = {},
 ) {
     val c = BikeTheme.colors
     val haptic = LocalHapticFeedback.current
@@ -922,8 +935,15 @@ internal fun RidingContent(
                         sensors = state.sensors,
                         paused = state.phase == RidePhase.PAUSED,
                         wallClock = wallClock,
+                        hudFields = hudFields,
+                        compactMode = hudCompactMode,
                     )
-                    1 -> MapPage(state = state, imperial = imperial)
+                    1 -> MapPage(
+                        state = state,
+                        imperial = imperial,
+                        satellite = satelliteMap,
+                        onToggleSatellite = onToggleSatellite,
+                    )
                     2 -> DetailPage(state.snapshot, imperial)
                     else -> RoutePage(state = state, imperial = imperial)
                 }
@@ -1105,6 +1125,8 @@ private fun MainPage(
     sensors: BleSensorState = BleSensorState(),
     paused: Boolean = false,
     wallClock: String? = null,
+    hudFields: List<HudField> = HudField.DEFAULTS,
+    compactMode: Boolean = false,
 ) {
     val c = BikeTheme.colors
     val shape = RoundedCornerShape(14.dp)
@@ -1205,79 +1227,71 @@ private fun MainPage(
 
         Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.borderStrong))
 
-        // 第一行：骑行距离 | 移动时间
+        val fields = if (hudFields.size >= 4) hudFields else HudField.DEFAULTS
+        val cellStyle = if (compactMode) {
+            HudNumberMedium.copy(fontSize = 44.sp, lineHeight = 46.sp)
+        } else {
+            HudNumberMedium
+        }
+
+        // 第一行可配置数据格（紧凑模式下即为全部 2 格超大字）
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                MetricCell(
-                    label = stringResource(R.string.distance),
-                    value = Formatters.distance(snapshot.distanceM, imperial),
-                    unit = Formatters.distanceUnit(imperial),
-                )
-            }
+            HudFieldSlot(
+                field = fields[0],
+                snapshot = snapshot,
+                sensors = sensors,
+                imperial = imperial,
+                valueStyle = cellStyle,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
             Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
-            Box(
+            HudFieldSlot(
+                field = fields[1],
+                snapshot = snapshot,
+                sensors = sensors,
+                imperial = imperial,
+                valueStyle = cellStyle,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+
+        if (!compactMode) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+
+            // 第二行可配置数据格
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .fillMaxWidth(),
             ) {
-                MetricCell(
-                    label = stringResource(R.string.duration),
-                    value = Formatters.duration(snapshot.elapsedMs),
+                HudFieldSlot(
+                    field = fields[2],
+                    snapshot = snapshot,
+                    sensors = sensors,
+                    imperial = imperial,
+                    valueStyle = cellStyle,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
+                HudFieldSlot(
+                    field = fields[3],
+                    snapshot = snapshot,
+                    sensors = sensors,
+                    imperial = imperial,
+                    valueStyle = cellStyle,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
         }
 
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
-
-        // 第二行：移动均速 | 累计爬升
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                MetricCell(
-                    label = stringResource(R.string.avg_speed),
-                    value = Formatters.speed(snapshot.avgMovingSpeedMps, imperial),
-                    unit = Formatters.speedUnit(imperial),
-                )
-            }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                MetricCell(
-                    label = stringResource(R.string.ascent),
-                    value = Formatters.elevation(snapshot.ascentM, imperial),
-                    unit = Formatters.elevationUnit(imperial),
-                )
-            }
-        }
-
-        // 连了 BLE 传感器时底部自动出现精密传感器条
-        if (sensors.heartRateBpm != null || sensors.cadenceRpm != null) {
+        // 连了 BLE 传感器时底部自动出现精密传感器条（若主格已直接配置心率/踏频则避免重复）
+        val showHrStrip = sensors.heartRateBpm != null && HudField.HEART_RATE !in fields.take(if (compactMode) 2 else 4)
+        val showCadStrip = sensors.cadenceRpm != null && HudField.CADENCE !in fields.take(if (compactMode) 2 else 4)
+        if (showHrStrip || showCadStrip) {
             Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.borderStrong))
             Row(
                 modifier = Modifier
@@ -1286,7 +1300,7 @@ private fun MainPage(
                     .background(c.surfaceSubtle),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (sensors.heartRateBpm != null) {
+                if (showHrStrip) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -1314,10 +1328,10 @@ private fun MainPage(
                         }
                     }
                 }
-                if (sensors.heartRateBpm != null && sensors.cadenceRpm != null) {
+                if (showHrStrip && showCadStrip) {
                     Box(Modifier.width(1.dp).fillMaxHeight().background(c.borderSubtle))
                 }
-                if (sensors.cadenceRpm != null) {
+                if (showCadStrip) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -1344,6 +1358,36 @@ private fun MainPage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HudFieldSlot(
+    field: HudField,
+    snapshot: RideSnapshot,
+    sensors: BleSensorState,
+    imperial: Boolean,
+    valueStyle: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val c = BikeTheme.colors
+    val formatted = field.format(snapshot, sensors, imperial)
+    val valueColor = when (field) {
+        HudField.HEART_RATE -> if (sensors.heartRateBpm != null) c.danger else c.textSecondary
+        HudField.CADENCE -> if (sensors.cadenceRpm != null) c.info else c.textSecondary
+        else -> androidx.compose.ui.graphics.Color.Unspecified
+    }
+    Box(
+        modifier = modifier.padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        MetricCell(
+            label = field.label,
+            value = formatted.value,
+            unit = formatted.unit,
+            valueStyle = valueStyle,
+            valueColor = valueColor,
+        )
     }
 }
 
