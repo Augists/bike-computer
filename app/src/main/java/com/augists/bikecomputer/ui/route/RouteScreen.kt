@@ -22,6 +22,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.RouteEntity
+import com.augists.bikecomputer.core.data.RideDao
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.route.RouteImporter
 import com.augists.bikecomputer.ui.components.BikeIcons
@@ -60,14 +64,26 @@ fun RouteScreen(
     onBack: () -> Unit,
     onPreviewRoute: (String) -> Unit = {},
 ) {
-    val c = BikeTheme.colors
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
+    RouteManager(dao, imperial, onBack, onPreviewRoute)
+}
+
+@Composable
+internal fun RouteManager(
+    dao: RideDao,
+    imperial: Boolean,
+    onBack: () -> Unit,
+    onPreviewRoute: (String) -> Unit,
+) {
+    val c = BikeTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val routesState by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = null)
+    val routesState by remember(dao) { dao.observeRoutes() }.collectAsStateWithLifecycle(initialValue = null)
     val routes = routesState.orEmpty()
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<RouteEntity?>(null) }
 
     val importer = rememberLauncherForActivityResult(
@@ -153,17 +169,51 @@ fun RouteScreen(
                                 if (route.active) {
                                     dao.clearActiveRoute()
                                 } else {
-                                    dao.clearActiveRoute()
                                     dao.setActiveRoute(route.id)
                                 }
                             }
                         },
                         onPreview = { onPreviewRoute(route.id) },
+                        onRename = { renameId = route.id },
                         onDelete = { deleteTarget = route },
                     )
                 }
             }
         }
+    }
+
+    routes.firstOrNull { it.id == renameId }?.let { target ->
+        var draft by rememberSaveable(target.id) { mutableStateOf(target.name) }
+        val name = draft.trim()
+        AlertDialog(
+            onDismissRequest = { renameId = null },
+            containerColor = c.surface,
+            title = { Text("重命名路线", color = c.textPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("路线名称") },
+                    singleLine = true,
+                    isError = name.isEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotEmpty() && name != target.name,
+                    onClick = {
+                        renameId = null
+                        scope.launch {
+                            message = if (dao.renameRoute(target.id, name) == 1) null else "路线已不存在"
+                        }
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameId = null }) { Text("取消", color = c.textSecondary) }
+            },
+        )
     }
 
     deleteTarget?.let { target ->
@@ -207,6 +257,7 @@ private fun RouteRow(
     imperial: Boolean,
     onToggleSelect: () -> Unit,
     onPreview: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val c = BikeTheme.colors
@@ -232,6 +283,9 @@ private fun RouteRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = route.name,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         color = c.textPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
@@ -277,7 +331,7 @@ private fun RouteRow(
                     .background(if (route.active) c.surfaceMuted else c.accentSoft)
                     .border(1.dp, if (route.active) c.borderSubtle else c.accent, RoundedCornerShape(8.dp))
                     .clickable(onClick = onToggleSelect)
-                    .padding(vertical = 7.dp),
+                    .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -293,7 +347,7 @@ private fun RouteRow(
                     .background(c.surfaceMuted)
                     .border(1.dp, c.borderSubtle, RoundedCornerShape(8.dp))
                     .clickable(onClick = onPreview)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = "预览",
@@ -305,9 +359,24 @@ private fun RouteRow(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
+                    .background(c.surfaceMuted)
+                    .border(1.dp, c.borderSubtle, RoundedCornerShape(8.dp))
+                    .clickable(onClick = onRename)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = "重命名",
+                    color = c.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
                     .background(c.dangerSoft)
                     .clickable(onClick = onDelete)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = "删除",

@@ -87,6 +87,17 @@ class AmapParserTest {
     """.trimIndent()
 
     @Test
+    fun `搜索结果缺少或重复地点编号时列表键仍唯一`() {
+        val results = AmapParser.parsePlaces("""{"status":"1","pois":[
+            {"name":"A","location":"120,31"},{"name":"A","location":"121,31"},
+            {"id":"dup","name":"B","location":"120,31"},{"id":"dup","name":"B","location":"120,31"}
+        ]}""")
+        assertEquals(3, results.size)
+        assertTrue(results.all { it.id.isNotBlank() })
+        assertEquals(3, results.map { it.id }.distinct().size)
+    }
+
+    @Test
     fun `POI 搜索解析出名称地址和距离`() {
         val places = AmapParser.parsePlaces(placeJson)
         assertEquals(2, places.size)

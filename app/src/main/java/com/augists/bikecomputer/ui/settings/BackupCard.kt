@@ -42,7 +42,7 @@ internal fun BackupCard() {
     val c = BikeTheme.colors
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
-    val rides by dao.observeRides().collectAsStateWithLifecycle(initialValue = emptyList())
+    val rides by remember(dao) { dao.observeRides() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
 
     var busy by remember { mutableStateOf(false) }

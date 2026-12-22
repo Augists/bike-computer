@@ -38,6 +38,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     private var lastFixElapsedMs = 0L
     /** 上一次传感器速度的时刻，用于积分距离 */
     private var lastSensorMs = 0L
+    private var wheelDistanceSinceFix = 0.0
 
     private val speedWindow = ArrayDeque<Double>()
     private var speedMps = 0.0
@@ -112,6 +113,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
         lastLon = Double.NaN
         lastFixElapsedMs = 0L
         lastSensorMs = 0L
+        wheelDistanceSinceFix = 0.0
         speedWindow.clear()
         speedMps = 0.0
         resetElevationBaseline()
@@ -134,6 +136,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
 
         val events = mutableListOf<RecorderEvent>()
 
+        if (phase == RidePhase.PAUSED && !autoPaused) return emptyList()
         val stepM = if (lastLat.isNaN()) 0.0
         else Geo.distanceMeters(lastLat, lastLon, fix.lat, fix.lon)
         val dtSec = if (lastFixElapsedMs == 0L) 0.0
@@ -152,7 +155,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
                 resetElevationBaseline()
             }
             if (stepM >= config.minStepM && stepM <= config.maxStepM) {
-                distanceM += stepM
+                distanceM += (stepM - wheelDistanceSinceFix).coerceAtLeast(0.0)
                 updateElevation(fix.altitudeM, distanceM, stepM)
             }
             if (speedMps > maxSpeedMps) maxSpeedMps = speedMps
@@ -165,7 +168,8 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
             updateAutoPause(speedMps, elapsedMs, events)
         }
 
-        lastSample = TrackSample(
+        // 自动暂停期间仍用定位判断是否恢复，但不生成轨迹点。
+        if (phase == RidePhase.RECORDING) lastSample = TrackSample(
             lat = fix.lat,
             lon = fix.lon,
             altitudeM = fix.altitudeM,
@@ -176,6 +180,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
             elapsedMs = elapsedMs,
         )
 
+        wheelDistanceSinceFix = 0.0
         lastLat = fix.lat
         lastLon = fix.lon
         lastFixElapsedMs = elapsedMs
@@ -206,21 +211,27 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
      */
     fun onSensorSpeed(speedMps: Double, elapsedMs: Long): List<RecorderEvent> {
         if (phase != RidePhase.RECORDING && phase != RidePhase.PAUSED) return emptyList()
-        if (!speedMps.isFinite() || speedMps < 0) return emptyList()
+        if (!speedMps.isFinite() || speedMps !in 0.0..config.maxSpeedMps) return emptyList()
+        if (phase == RidePhase.PAUSED && !autoPaused) return emptyList()
 
         val events = mutableListOf<RecorderEvent>()
         val now = elapsedMs
         val dtMs = if (lastSensorMs == 0L) 0L else (now - lastSensorMs).coerceIn(0L, 3_000L)
         lastSensorMs = now
 
-        pushSpeed(speedMps.coerceAtMost(config.maxSpeedMps))
-        if (speedMps > maxSpeedMps) maxSpeedMps = speedMps
-        if (speedMps > lapMaxSpeed) lapMaxSpeed = speedMps
+        pushSpeed(speedMps)
+        if (phase == RidePhase.RECORDING) {
+            maxSpeedMps = maxOf(maxSpeedMps, speedMps)
+            lapMaxSpeed = maxOf(lapMaxSpeed, speedMps)
+        }
 
         // GPS 三秒内还有点在出，就说明定位正常，距离交给 GPS 算
         val gpsActive = lastFixElapsedMs > 0L && (now - lastFixElapsedMs) < GPS_PREFERRED_WINDOW_MS
         if (phase == RidePhase.RECORDING && !gpsActive && dtMs > 0L) {
-            distanceM += speedMps * dtMs / 1000.0
+            // 定位恢复时只补上尚未由轮速累计的位移。
+            val wheelStep = speedMps * dtMs / 1000.0
+            wheelDistanceSinceFix += wheelStep
+            distanceM += wheelStep
             maybeAutoLap(now, events)
         }
 
@@ -244,6 +255,7 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
     fun pause(elapsedMs: Long) {
         if (phase != RidePhase.RECORDING) return
         phase = RidePhase.PAUSED
+        lastSensorMs = 0L
         resetElevationBaseline()
         autoPaused = false
         slowSinceMs = null
@@ -396,6 +408,9 @@ class RideRecorder(private val config: RideConfig = RideConfig()) {
                 autoPaused = false
                 fastSinceMs = null
                 lastTickMs = elapsedMs
+                lastSensorMs = 0L
+                lastLat = Double.NaN
+                lastLon = Double.NaN
                 events += RecorderEvent.AUTO_RESUMED
             }
         }

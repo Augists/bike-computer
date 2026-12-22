@@ -78,10 +78,10 @@ fun RoutePreviewScreen(
     val scope = rememberCoroutineScope()
     var activePreviewId by remember(routeId) { mutableStateOf(routeId) }
     var reversing by remember { mutableStateOf(false) }
-    val routes by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = null)
+    val routes by remember(dao) { dao.observeRoutes() }.collectAsStateWithLifecycle(initialValue = null)
     val route = routes?.firstOrNull { it.id == activePreviewId }
 
-    val points: List<RoutePoint> = remember(route?.id) {
+    val points: List<RoutePoint> = remember(route?.id, route?.pointsBlob) {
         route?.let { runCatching { RouteCodec.decode(it.pointsBlob) }.getOrNull() } ?: emptyList()
     }
 
@@ -105,7 +105,6 @@ fun RoutePreviewScreen(
                                     val saved = withContext(Dispatchers.IO) {
                                         val res = RouteImporter.saveRoute(dao, reversed)
                                         if (res is RouteImportResult.Success) {
-                                            dao.clearActiveRoute()
                                             dao.setActiveRoute(res.id)
                                         }
                                         res
@@ -150,7 +149,10 @@ fun RoutePreviewScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Text(text = route.name, color = c.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                text = route.name, color = c.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${Formatters.distance(route.totalDistanceM, imperial)} ${Formatters.distanceUnit(imperial)}  ·  " +
@@ -232,7 +234,6 @@ fun RoutePreviewScreen(
                     .clickable {
                         scope.launch {
                             withContext(Dispatchers.IO) {
-                                dao.clearActiveRoute()
                                 dao.setActiveRoute(route.id)
                             }
                             onStart()

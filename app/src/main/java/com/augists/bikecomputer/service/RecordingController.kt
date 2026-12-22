@@ -342,6 +342,7 @@ class RecordingController private constructor(private val app: Context) {
     fun resume() {
         if (_state.value.phase != RidePhase.PAUSED || endingRide) return
         recorder.resume(SystemClock.elapsedRealtime())
+        startTrackSegment = seq > 0
         checkpointRequested = true
         publish()
     }
@@ -584,6 +585,7 @@ class RecordingController private constructor(private val app: Context) {
         if (events.isEmpty()) return
         checkpointRequested = true
         _state.update { it.copy(phase = recorder.phase, laps = recorder.completedLaps) }
+        if (RecorderEvent.AUTO_RESUMED in events) startTrackSegment = seq > 0
         if (RecorderEvent.AUTO_LAP in events) {
             recorder.completedLaps.lastOrNull()?.let { lap ->
                 speak(AnnouncementText.lapCompleted(lap.index, lap.distanceM, lap.avgSpeedMps, imperialUnits))

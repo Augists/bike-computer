@@ -11,7 +11,12 @@ data class SavedPlace(
     val address: String,
     val lat: Double,
     val lon: Double,
-)
+) {
+    fun matches(other: SavedPlace): Boolean =
+        (id.isNotBlank() && id == other.id) ||
+            (name == other.name && kotlin.math.abs(lat - other.lat) < 0.0002 &&
+                kotlin.math.abs(lon - other.lon) < 0.0002)
+}
 
 object NavPrefsCodec {
 
@@ -37,7 +42,7 @@ object NavPrefsCodec {
                 val lat = parts[3].toDoubleOrNull() ?: return@mapNotNull null
                 val lon = parts[4].toDoubleOrNull() ?: return@mapNotNull null
                 SavedPlace(
-                    id = parts[0].ifBlank { "${parts[1]}_$lat" },
+                    id = parts[0].ifBlank { "${parts[1]}_${lat}_$lon" },
                     name = parts[1].ifBlank { return@mapNotNull null },
                     address = parts[2],
                     lat = lat,

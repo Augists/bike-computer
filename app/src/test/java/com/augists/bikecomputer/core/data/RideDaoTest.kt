@@ -63,6 +63,17 @@ class RideDaoTest {
     )
 
     @Test
+    fun `有轨迹筛选依据定位点而非里程且排除未完成记录`() = runBlocking {
+        dao.upsertRide(ride("wheel", 1).copy(finished = true))
+        dao.upsertRide(ride("gps", 2).copy(finished = true, distanceM = 0.0))
+        dao.upsertRide(ride("pending", 3))
+        dao.insertPoints(listOf(point("gps", 0), point("pending", 0), point("pending", 1)))
+        assertTrue(dao.observeTrackedRides().first().isEmpty())
+        dao.insertPoints(listOf(point("gps", 1)))
+        assertEquals(listOf("gps"), dao.observeTrackedRides().first().map { it.id })
+    }
+
+    @Test
     fun `骑行与轨迹点可以读写`() = runBlocking {
         dao.upsertRide(ride("r1", 1000L))
         dao.insertPoints(listOf(point("r1", 0), point("r1", 1), point("r1", 2)))
@@ -215,14 +226,27 @@ class RideDaoTest {
 
         assertNull(dao.activeRoute())
 
+        val before = dao.observeRoutes().first()
+        assertEquals(before, dao.observeRoutes().first())
         dao.setActiveRoute("route-2")
+        val selected = dao.observeRoutes().first()
+        assertTrue(before != selected)
+        assertEquals(1, dao.renameRoute("route-2", "山路往返"))
+        val renamed = dao.observeRoutes().first()
+        assertTrue(selected != renamed)
+        assertEquals("山路往返", dao.activeRoute()?.name)
+        assertTrue(blob.contentEquals(dao.activeRoute()?.pointsBlob))
+        dao.setActiveRoute("missing")
         assertEquals("route-2", dao.activeRoute()?.id)
 
-        // 切换路线时先清空再设置，保证同时只有一条 active
-        dao.clearActiveRoute()
         dao.setActiveRoute("route-1")
+        assertEquals(1, dao.observeRoutes().first().count { it.active })
         assertEquals("route-1", dao.activeRoute()?.id)
 
+        val following = dao.observeRoutes().first()
+        dao.clearActiveRoute()
+        assertTrue(following != dao.observeRoutes().first())
+        assertNull(dao.activeRoute())
         dao.deleteRoute("route-1")
         assertNull(dao.getRoute("route-1"))
         assertEquals(1, dao.observeRoutes().first().size)

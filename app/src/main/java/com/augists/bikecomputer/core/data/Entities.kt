@@ -75,7 +75,11 @@ data class RouteEntity(
     val active: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is RouteEntity && other.id == id)
+        this === other || (other is RouteEntity && other.id == id &&
+            other.name == name && other.active == active && other.createdAtMs == createdAtMs &&
+            other.totalDistanceM.compareTo(totalDistanceM) == 0 &&
+            other.totalAscentM.compareTo(totalAscentM) == 0 &&
+            other.pointsBlob.contentEquals(pointsBlob))
 
     override fun hashCode(): Int = id.hashCode()
 }

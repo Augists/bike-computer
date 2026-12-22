@@ -169,9 +169,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun toggleFavoritePlace(place: SavedPlace) {
         context.settingsStore.edit { prefs ->
             val current = NavPrefsCodec.decodePlaces(prefs[KEY_FAVORITE_PLACES])
-            val exists = current.any { it.id == place.id || (it.name == place.name && kotlin.math.abs(it.lat - place.lat) < 0.0002) }
+            val exists = current.any { it.matches(place) }
             val next = if (exists) {
-                current.filterNot { it.id == place.id || (it.name == place.name && kotlin.math.abs(it.lat - place.lat) < 0.0002) }
+                current.filterNot { it.matches(place) }
             } else {
                 listOf(place) + current
             }

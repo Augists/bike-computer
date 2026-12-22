@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,19 +77,23 @@ fun HistoryScreen(
     val c = BikeTheme.colors
     val context = LocalContext.current
     val dao = remember { AppDatabase.get(context).rideDao() }
-    val allRides by dao.observeRides().collectAsStateWithLifecycle(initialValue = null)
+    val allRides by remember(dao) { dao.observeRides() }.collectAsStateWithLifecycle(initialValue = null)
     val rides = remember(allRides) { allRides?.filter { it.finished }.orEmpty() }
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(HistoryFilter.ALL) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(HistoryFilter.ALL) }
 
-    val filteredRides = remember(rides, query, filter) {
+    val candidates = if (filter == HistoryFilter.WITH_TRACK) {
+        val tracked by remember(dao) { dao.observeTrackedRides() }.collectAsStateWithLifecycle(initialValue = null)
+        tracked
+    } else rides
+    val filteredRides = remember(candidates, query, filter, imperial) {
         val q = query.trim().lowercase()
-        rides.filter { ride ->
+        candidates.orEmpty().filter { ride ->
             val matchFilter = when (filter) {
                 HistoryFilter.ALL -> true
-                HistoryFilter.MEDIUM_10K -> ride.distanceM >= 10_000.0
-                HistoryFilter.LONG_30K -> ride.distanceM >= 30_000.0
-                HistoryFilter.WITH_TRACK -> ride.distanceM >= 1.0
+                HistoryFilter.MEDIUM_10K -> ride.distanceM >= (if (imperial) 6 * 1609.344 else 10_000.0)
+                HistoryFilter.LONG_30K -> ride.distanceM >= (if (imperial) 18 * 1609.344 else 30_000.0)
+                HistoryFilter.WITH_TRACK -> true
             }
             val title = ride.name.ifEmpty { Formatters.rideTitle(ride.startedAtMs) }.lowercase()
             val sub = Formatters.rideSubtitle(ride.startedAtMs).lowercase()
@@ -122,7 +127,7 @@ fun HistoryScreen(
             },
         )
 
-        if (allRides == null) {
+        if (allRides == null || candidates == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = c.accent)
             }
@@ -139,7 +144,7 @@ fun HistoryScreen(
             }
         } else {
             // 搜索框与快捷筛选胶囊（记录数 >= 2 时展示）
-            if (rides.size >= 2) {
+            if (rides.size >= 2 || query.isNotEmpty() || filter != HistoryFilter.ALL) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

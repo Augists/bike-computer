@@ -40,6 +40,35 @@ class RideRecorderTest {
         RideRecorder(config).also { it.start(baseWall, 0L) }
 
     @Test
+    fun `暂停期间不生成轨迹点且轮速不污染最高速度和恢复距离`() {
+        val r = started()
+        r.onFix(fix(baseLat, baseLon, 5.0, 1000), 1000)
+        r.onSensorSpeed(5.0, 1200)
+        val before = r.lastSample
+        r.pause(1500)
+        r.onFix(fix(baseLat + 0.001, baseLon, 15.0, 2000), 2000)
+        r.onSensorSpeed(20.0, 2500)
+        assertTrue(before === r.lastSample)
+        assertEquals(5.0, r.snapshot(3000).maxSpeedMps, 0.001)
+        r.resume(6000)
+        r.onSensorSpeed(6.0, 6200)
+        assertEquals(0.0, r.currentDistanceM, 0.001)
+    }
+
+    @Test
+    fun `GPS 恢复仅补齐轮速未覆盖的距离`() {
+        val r = started()
+        r.onFix(fix(baseLat, baseLon, 5.0, 1000), 1000)
+        for (i in 2L..6L) r.onSensorSpeed(5.0, i * 1000)
+        assertEquals(15.0, r.currentDistanceM, 0.01)
+        r.onFix(fix(baseLat + degForMeters(30.0), baseLon, 5.0, 7000), 7000)
+        assertEquals(30.0, r.currentDistanceM, 0.01)
+        r.onSensorSpeed(100.0, 11000)
+        assertEquals(5.0, r.snapshot(11000).maxSpeedMps, 0.01)
+        assertEquals(30.0, r.currentDistanceM, 0.01)
+    }
+
+    @Test
     fun `断点续骑保留统计和圈数且不累计中断时的位移和时间`() {
         val config = RideConfig(autoPauseEnabled = false)
         val before = started(config)

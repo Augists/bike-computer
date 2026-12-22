@@ -110,17 +110,19 @@ fun NavigateScreen(
         scope.launch {
             busy = true
             message = null
-            settingsRepo.addRecentSearch(q)
+            places = emptyList()
             try {
+                settingsRepo.addRecentSearch(q)
                 val result = provider.searchPlaces(
                     keywords = q,
                     nearLat = state.currentLat,
                     nearLon = state.currentLon,
                 )
+                if (keywords.trim() != q) return@launch
                 places = result
                 if (result.isEmpty()) showMessage("没有找到相关地点", true)
             } catch (e: Exception) {
-                showMessage(e.message ?: "搜索失败", true)
+                if (keywords.trim() == q) showMessage(e.message ?: "搜索失败", true)
             } finally {
                 busy = false
             }
@@ -128,7 +130,7 @@ fun NavigateScreen(
     }
 
     fun isFavorite(place: Place): Boolean = settings.favoritePlaces.any {
-        it.id == place.id || (it.name == place.name && kotlin.math.abs(it.lat - place.lat) < 0.0002)
+        it.matches(SavedPlace(place.id, place.name, place.address, place.lat, place.lon))
     }
 
     fun plan(place: Place) {
@@ -150,7 +152,6 @@ fun NavigateScreen(
                 when (saved) {
                     is RouteImportResult.Success -> {
                         withContext(Dispatchers.IO) {
-                            dao.clearActiveRoute()
                             dao.setActiveRoute(saved.id)
                         }
                         onPlanned(saved.id)
@@ -237,7 +238,11 @@ fun NavigateScreen(
             }
             OutlinedTextField(
                 value = keywords,
-                onValueChange = { keywords = it },
+                onValueChange = {
+                    keywords = it
+                    places = emptyList()
+                    message = null
+                },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("搜索目的地，例如「天安门」", color = c.textSecondary) },
                 singleLine = true,

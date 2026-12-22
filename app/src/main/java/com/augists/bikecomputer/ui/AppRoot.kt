@@ -95,7 +95,6 @@ fun AppRoot(
             when (result) {
                 is RouteImportResult.Success -> {
                     withContext(Dispatchers.IO) {
-                        dao.clearActiveRoute()
                         dao.setActiveRoute(result.id)
                     }
                     Toast.makeText(context, "已导入路线「${result.name}」并设为跟随", Toast.LENGTH_SHORT).show()

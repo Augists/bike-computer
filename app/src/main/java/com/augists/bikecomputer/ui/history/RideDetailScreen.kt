@@ -105,9 +105,9 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
     val rideState by rideStateFlow.collectAsStateWithLifecycle(initialValue = false to null)
     val rideLoaded = rideState.first
     val ride = rideState.second
-    val loadedPoints by dao.observePoints(rideId).collectAsStateWithLifecycle(initialValue = null)
+    val loadedPoints by remember(dao, rideId) { dao.observePoints(rideId) }.collectAsStateWithLifecycle(initialValue = null)
     val points = loadedPoints.orEmpty()
-    val laps by dao.observeLaps(rideId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val laps by remember(dao, rideId) { dao.observeLaps(rideId) }.collectAsStateWithLifecycle(initialValue = emptyList())
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -337,7 +337,6 @@ fun RideDetailScreen(rideId: String, imperial: Boolean, onBack: () -> Unit) {
                                 val saved = withContext(Dispatchers.IO) {
                                     val result = RouteImporter.saveRoute(dao, route)
                                     if (result is RouteImportResult.Success) {
-                                        dao.clearActiveRoute()
                                         dao.setActiveRoute(result.id)
                                     }
                                     result

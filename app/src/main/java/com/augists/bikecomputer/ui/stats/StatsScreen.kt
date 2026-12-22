@@ -59,32 +59,32 @@ fun StatsScreen(imperial: Boolean, onBack: () -> Unit) {
     val monthStart = remember { startOfMonthMillis() }
     val yearStart = remember { WeeklyStats.startOfYearMillis() }
 
-    val allRides by dao.observeRides().collectAsStateWithLifecycle(initialValue = emptyList())
+    val allRides by remember(dao) { dao.observeRides() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val weeklyBuckets = remember(allRides) { WeeklyStats.build(allRides, weeks = 8) }
 
-    val weekCount by dao.observeRideCountSince(weekStart).collectAsStateWithLifecycle(initialValue = 0)
-    val weekDistance by dao.observeDistanceSince(weekStart).collectAsStateWithLifecycle(initialValue = 0.0)
-    val weekMoving by dao.observeMovingMsSince(weekStart).collectAsStateWithLifecycle(initialValue = 0L)
-    val weekAscent by dao.observeAscentSince(weekStart).collectAsStateWithLifecycle(initialValue = 0.0)
+    val weekCount by remember(dao) { dao.observeRideCountSince(weekStart) }.collectAsStateWithLifecycle(initialValue = 0)
+    val weekDistance by remember(dao) { dao.observeDistanceSince(weekStart) }.collectAsStateWithLifecycle(initialValue = 0.0)
+    val weekMoving by remember(dao) { dao.observeMovingMsSince(weekStart) }.collectAsStateWithLifecycle(initialValue = 0L)
+    val weekAscent by remember(dao) { dao.observeAscentSince(weekStart) }.collectAsStateWithLifecycle(initialValue = 0.0)
 
-    val monthCount by dao.observeRideCountSince(monthStart).collectAsStateWithLifecycle(initialValue = 0)
-    val monthDistance by dao.observeDistanceSince(monthStart).collectAsStateWithLifecycle(initialValue = 0.0)
-    val monthMoving by dao.observeMovingMsSince(monthStart).collectAsStateWithLifecycle(initialValue = 0L)
-    val monthAscent by dao.observeAscentSince(monthStart).collectAsStateWithLifecycle(initialValue = 0.0)
+    val monthCount by remember(dao) { dao.observeRideCountSince(monthStart) }.collectAsStateWithLifecycle(initialValue = 0)
+    val monthDistance by remember(dao) { dao.observeDistanceSince(monthStart) }.collectAsStateWithLifecycle(initialValue = 0.0)
+    val monthMoving by remember(dao) { dao.observeMovingMsSince(monthStart) }.collectAsStateWithLifecycle(initialValue = 0L)
+    val monthAscent by remember(dao) { dao.observeAscentSince(monthStart) }.collectAsStateWithLifecycle(initialValue = 0.0)
 
-    val yearCount by dao.observeRideCountSince(yearStart).collectAsStateWithLifecycle(initialValue = 0)
-    val yearDistance by dao.observeDistanceSince(yearStart).collectAsStateWithLifecycle(initialValue = 0.0)
-    val yearMoving by dao.observeMovingMsSince(yearStart).collectAsStateWithLifecycle(initialValue = 0L)
-    val yearAscent by dao.observeAscentSince(yearStart).collectAsStateWithLifecycle(initialValue = 0.0)
+    val yearCount by remember(dao) { dao.observeRideCountSince(yearStart) }.collectAsStateWithLifecycle(initialValue = 0)
+    val yearDistance by remember(dao) { dao.observeDistanceSince(yearStart) }.collectAsStateWithLifecycle(initialValue = 0.0)
+    val yearMoving by remember(dao) { dao.observeMovingMsSince(yearStart) }.collectAsStateWithLifecycle(initialValue = 0L)
+    val yearAscent by remember(dao) { dao.observeAscentSince(yearStart) }.collectAsStateWithLifecycle(initialValue = 0.0)
 
-    val allCount by dao.observeRideCountSince(0L).collectAsStateWithLifecycle(initialValue = 0)
-    val allDistance by dao.observeDistanceSince(0L).collectAsStateWithLifecycle(initialValue = 0.0)
-    val allMoving by dao.observeMovingMsSince(0L).collectAsStateWithLifecycle(initialValue = 0L)
-    val allAscent by dao.observeAscentSince(0L).collectAsStateWithLifecycle(initialValue = 0.0)
+    val allCount by remember(dao) { dao.observeRideCountSince(0L) }.collectAsStateWithLifecycle(initialValue = 0)
+    val allDistance by remember(dao) { dao.observeDistanceSince(0L) }.collectAsStateWithLifecycle(initialValue = 0.0)
+    val allMoving by remember(dao) { dao.observeMovingMsSince(0L) }.collectAsStateWithLifecycle(initialValue = 0L)
+    val allAscent by remember(dao) { dao.observeAscentSince(0L) }.collectAsStateWithLifecycle(initialValue = 0.0)
 
-    val bestDistance by dao.observeBestDistance().collectAsStateWithLifecycle(initialValue = 0.0)
-    val bestAscent by dao.observeBestAscent().collectAsStateWithLifecycle(initialValue = 0.0)
-    val bestSpeed by dao.observeBestAvgSpeed().collectAsStateWithLifecycle(initialValue = 0.0)
+    val bestDistance by remember(dao) { dao.observeBestDistance() }.collectAsStateWithLifecycle(initialValue = 0.0)
+    val bestAscent by remember(dao) { dao.observeBestAscent() }.collectAsStateWithLifecycle(initialValue = 0.0)
+    val bestSpeed by remember(dao) { dao.observeBestAvgSpeed() }.collectAsStateWithLifecycle(initialValue = 0.0)
 
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         ScreenHeader(title = "骑行统计", onBack = onBack)

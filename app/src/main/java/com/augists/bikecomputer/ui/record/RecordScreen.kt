@@ -114,9 +114,9 @@ fun RecordScreen(
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
 
     val dao = remember { com.augists.bikecomputer.core.data.AppDatabase.get(context).rideDao() }
-    val routes by dao.observeRoutes().collectAsStateWithLifecycle(initialValue = emptyList())
+    val routes by remember(dao) { dao.observeRoutes() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val activeRoute = routes.firstOrNull { it.active }
-    val lastRide by dao.observeLastRide().collectAsStateWithLifecycle(initialValue = null)
+    val lastRide by remember(dao) { dao.observeLastRide() }.collectAsStateWithLifecycle(initialValue = null)
 
     var locked by rememberSaveable { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }

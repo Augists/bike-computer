@@ -6,6 +6,13 @@ import org.junit.Test
 class NavPrefsCodecTest {
 
     @Test
+    fun `同名同纬度但经度不同的收藏互不影响`() {
+        val a = SavedPlace("", "便利店", "", 31.0, 120.0)
+        assertEquals(false, a.matches(a.copy(lon = 121.0)))
+        assertEquals(true, a.matches(a.copy(lon = 120.00001)))
+    }
+
+    @Test
     fun `收藏地点与最近搜索编解码保持顺序并去重截断`() {
         val places = listOf(
             SavedPlace("p1", "元荡湖|慢行桥", "青浦区", 31.081234, 120.901234),

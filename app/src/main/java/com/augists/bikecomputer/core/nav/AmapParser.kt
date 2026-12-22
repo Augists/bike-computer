@@ -28,7 +28,7 @@ object AmapParser {
             val (gcjLon, gcjLat) = parseLocation(location) ?: continue
             val (lat, lon) = CoordTransform.gcj02ToWgs84(gcjLat, gcjLon)
             result += Place(
-                id = poi.optString("id"),
+                id = poi.optString("id").ifBlank { "poi-$location-${poi.optString("name")}" },
                 name = poi.optString("name"),
                 address = poi.optString("address"),
                 lat = lat,
@@ -36,7 +36,7 @@ object AmapParser {
                 distanceM = poi.optString("distance").toIntOrNull() ?: -1,
             )
         }
-        return result
+        return result.distinctBy { it.id }
     }
 
     /**

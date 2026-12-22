@@ -27,6 +27,14 @@ interface RideDao {
     @Query("SELECT * FROM rides ORDER BY startedAtMs DESC")
     fun observeRides(): Flow<List<RideEntity>>
 
+    // 与历史缩略图一致，至少两个定位点才能画出轨迹。利用 (rideId, seq) 索引只查第二个点。
+    @Query("""
+        SELECT * FROM rides WHERE finished = 1 AND EXISTS (
+            SELECT 1 FROM track_points WHERE rideId = rides.id LIMIT 1 OFFSET 1
+        ) ORDER BY startedAtMs DESC
+    """)
+    fun observeTrackedRides(): Flow<List<RideEntity>>
+
     /** 备份导出用：一次性取全部已结束的骑行 */
     @Query("SELECT * FROM rides WHERE finished = 1 ORDER BY startedAtMs DESC")
     suspend fun getFinishedRides(): List<RideEntity>
@@ -102,8 +110,11 @@ interface RideDao {
     @Query("UPDATE routes SET active = 0")
     suspend fun clearActiveRoute()
 
-    @Query("UPDATE routes SET active = 1 WHERE id = :id")
+    @Query("UPDATE routes SET active = (id = :id) WHERE (active = 1 OR id = :id) AND EXISTS (SELECT 1 FROM routes WHERE id = :id)")
     suspend fun setActiveRoute(id: String)
+
+    @Query("UPDATE routes SET name = :name WHERE id = :id")
+    suspend fun renameRoute(id: String, name: String): Int
 
     @Query("DELETE FROM routes WHERE id = :id")
     suspend fun deleteRoute(id: String)
