@@ -44,7 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.prefs.MapKeys
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.nav.AmapRoutingProvider
@@ -89,8 +89,8 @@ fun NavigateScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
 
-    val provider = remember { AmapRoutingProvider(BuildConfig.AMAP_WEB_KEY) }
-    val hasKey = BuildConfig.AMAP_WEB_KEY.isNotBlank()
+    val provider = remember(MapKeys.routing) { AmapRoutingProvider(MapKeys.routing) }
+    val hasKey = MapKeys.routing.isNotBlank()
 
     val previewToken = remember { Any() }
     DisposableEffect(Unit) {
@@ -195,13 +195,10 @@ fun NavigateScreen(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "未配置高德 Web 服务 key\n在 local.properties 里填写 amap.web.key 后重新构建",
-                    color = c.textSecondary,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 22.sp,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("搜索与规划需要高德 Web 服务密钥", color = c.textPrimary)
+                    com.augists.bikecomputer.ui.settings.MapKeyButton()
+                }
             }
             return@Column
         }

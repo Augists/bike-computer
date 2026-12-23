@@ -83,6 +83,7 @@ private fun httpGet(url: String): String {
     var connection: HttpURLConnection? = null
     try {
         connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "GET"
             connectTimeout = 10_000
             readTimeout = 15_000
@@ -96,7 +97,7 @@ private fun httpGet(url: String): String {
     } catch (e: NavException) {
         throw e
     } catch (e: Exception) {
-        throw NavException.Network("网络请求失败：${e.message}")
+        throw NavException.Network("网络请求失败，请检查网络连接")
     } finally {
         connection?.disconnect()
     }

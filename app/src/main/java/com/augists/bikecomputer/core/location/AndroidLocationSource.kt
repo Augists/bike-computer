@@ -244,7 +244,7 @@ class AndroidLocationSource(private val context: Context) {
     }
 
     private fun log(message: String) {
-        android.util.Log.i(TAG, message)
+        if (BuildConfig.DEBUG) android.util.Log.i(TAG, message)
     }
 
     fun stop() {

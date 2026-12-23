@@ -2,13 +2,26 @@
 
 用 Android 手机记录骑行、跟随路线、回看轨迹。无需注册，骑行数据保存在本机。没有网络也能记录 GPS 轨迹、跟随已保存的路线。
 
-**当前为自测版** · Android 8.0 及以上 · ARM 手机 · Kotlin + Jetpack Compose
+**[下载 v1.0.0](https://github.com/Augists/bike-computer/releases/tag/v1.0.0)** · Android 8.0 及以上 · ARM 手机 · Kotlin + Jetpack Compose
 
-工程版本号为 `1.0.0`。截至 [20e8634](https://github.com/Augists/bike-computer/commit/20e8634)，仓库没有发布标签。需要安装时请参考[本地构建与安装](#本地构建与安装)。
+在发布页选择 `bike-computer-1.0.0.apk`。私有仓库需要登录有访问权限的 GitHub 账号。正式版无需开发环境，不含开发者的地图服务密钥。也可以[本地构建](#本地构建与安装)。
 
 | 准备出发 | 日间表盘 | 夜间琥珀 | 两格大字 |
 |:---:|:---:|:---:|:---:|
 | ![出发前的 GPS 状态和功能入口](docs/screenshots/01-idle.png) | ![骑行中的速度和四格数据](docs/screenshots/02-recording.png) | ![夜间骑行](docs/screenshots/15-recording-night.png) | ![自定义两格表盘](docs/screenshots/18-recording-compact-custom.png) |
+
+## 首次安装
+
+1. 首次从「码表·开发版」切换时，先更新开发版，确保没有未结束的骑行。在正式版创建记录或路线**之前**进入「设置 → 从开发版迁移历史」。将复制已完成骑行、轨迹、计圈和路线。原数据保留，正式版有数据时拒绝覆盖。设置、外设配对和密钥需重新配置。
+2. 授予精确定位权限，允许骑行通知。无密钥也能记录骑行、查看轨迹、使用 BLE、跟随已保存的路线和导出。
+3. 需要在线服务时，打开「设置 → 地图与导航服务」，按需填写两项密钥。点「测试连接」后「保存并应用」。密钥在手机本地加密保存。清空并保存即可移除。
+
+| 功能 | 申请与配置 |
+|---|---|
+| 标准与卫星地图 | 在[天地图控制台](https://console.tianditu.gov.cn/)创建服务端应用，粘贴密钥本身。测试使用固定样例瓦片。 |
+| 搜索与规划 | 按[高德申请指南](https://lbs.amap.com/api/webservice/guide/create-project/get-key)选择 Web 服务，填入 Key。测试使用固定地点搜索，不代表所有路线接口都有额度。 |
+
+密钥用于向对应服务发起请求，受账号配额和访问限制约束。请使用自己的密钥，避免分享含密钥的截图。更换设备或卸载前，请自行保存原始密钥和骑行数据。
 
 ## 最近更新
 
@@ -40,7 +53,7 @@
 
 ## 本地构建与安装
 
-准备 JDK 17 或 21、Android SDK 35 和 platform-tools。用 Android Studio 打开项目，或在项目根目录的 `local.properties` 中配置 SDK 路径。地图与导航密钥按需填写，文件不进入 Git。
+准备 JDK 17 或 21、Android SDK 35 和 platform-tools。用 Android Studio 打开项目，或在项目根目录的 `local.properties` 中配置 SDK 路径。开发时可选填下列密钥，仅 Debug 包会将其作为回退值。用户在应用中填写的值优先。不要分发带个人密钥的 Debug APK。
 
 ```properties
 sdk.dir=C:/Android/Sdk
@@ -71,6 +84,8 @@ release.keyPassword=替换为实际密码
 
 运行 `.\gradlew.bat :app:assembleRelease`。配置有效时生成 `app/build/outputs/apk/release/app-release.apk`。缺少签名配置时生成 `app-release-unsigned.apk`，需要签名后才能安装。构建不会自动创建 GitHub Release。
 
+分发前用 Python 3 和 Git 运行 `.\gradlew.bat :app:verifyRelease`，合并检查签名配置、构建、单测、Lint、Git 历史和暂存区，以及解压后的 APK 内容。扫描器只比对本机已知密钥和部分敏感模式，仍需核对 APK 的签名指纹。如需指定解释器可设置 `PYTHON` 环境变量。
+
 </details>
 
 ## 测试与文档
@@ -79,7 +94,7 @@ release.keyPassword=替换为实际密码
 .\gradlew.bat :app:testDebugUnitTest :app:lintRelease
 ```
 
-在 `20e8634` 上，237 项测试通过，Release Lint 为 0 个错误、52 个警告。HiBreak 真机验证覆盖路线切换、重命名、返程、暂停与续骑、计圈、历史筛选和单位切换。GPS 与轮速交接使用模拟输入测试，仍需户外实测。
+v1.0.0 通过 240 项自动化测试，Release Lint 无错误。HiBreak 真机验证覆盖路线切换、重命名、返程、暂停与续骑、计圈、历史筛选和单位切换。GPS 与轮速交接使用模拟输入测试，仍需户外实测。
 
 本页截图由 `HudScreenshotTest` 用示例数据渲染。运行测试后可在 `app/build/screenshots/` 查看。旧版真机截图保留在 [device 目录](docs/screenshots/device)，供历史对照。
 

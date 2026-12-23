@@ -36,7 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.prefs.MapKeys
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.map.TiandituStyle
@@ -174,7 +174,7 @@ fun RoutePreviewScreen(
                     .background(c.surfaceSubtle)
                     .border(1.5.dp, c.borderStrong, mapShape),
             ) {
-                if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK) && routeCoords.size > 1) {
+                if (TiandituStyle.hasKey(MapKeys.tiles) && routeCoords.size > 1) {
                     BaseMap(
                         modifier = Modifier.fillMaxSize(),
                         center = null,

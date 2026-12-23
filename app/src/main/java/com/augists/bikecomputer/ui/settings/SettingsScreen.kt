@@ -81,6 +81,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            MapKeyButton()
+            MigrationButton()
             SettingsGroupTitle("APPEARANCE · 外观与表盘")
             DisplayModeCard(
                 nightMode = settings.nightMode,
@@ -1261,7 +1263,7 @@ private fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
                 )
                 PrivacySection(
                     title = "3. 第三方服务接口",
-                    body = "在线查看地图时会向天地图服务器请求当前视野瓦片；主动搜索目的地或开启偏航重算时会向高德 Web 服务发送起终点经纬度与关键词，不携带任何个人身份标识。",
+                    body = "在线查看地图时会向天地图服务器请求当前视野瓦片；主动搜索目的地或开启偏航重算时会向高德 Web 服务发送起终点经纬度与关键词，请求会携带相应服务的 API Key。测试连接使用固定样例，不发送当前位置。用户填写的密钥在本机加密保存，不随骑行导出。",
                 )
                 PrivacySection(
                     title = "4. 数据导出与删除",

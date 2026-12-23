@@ -58,7 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.prefs.MapKeys
 import com.augists.bikecomputer.R
 import com.augists.bikecomputer.core.data.AppDatabase
 import com.augists.bikecomputer.core.data.LapEntity
@@ -609,7 +609,7 @@ private fun RideTrackReview(
     }
     val segmentStarts = remember(points) { points.trackSegmentStarts() }
 
-    if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
+    if (TiandituStyle.hasKey(MapKeys.tiles)) {
         val mapShape = RoundedCornerShape(14.dp)
         val trackCoords = remember(points) { points.map { it.lat to it.lon } }
         val camera = rememberMapCameraController()

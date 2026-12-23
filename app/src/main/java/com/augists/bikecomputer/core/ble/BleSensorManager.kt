@@ -1,6 +1,7 @@
 package com.augists.bikecomputer.core.ble
 
 import android.Manifest
+import com.augists.bikecomputer.BuildConfig
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -397,7 +398,9 @@ class BleSensorManager(private val context: Context) {
         mainHandler.postDelayed(expiryCheck, (expiry - now).coerceAtLeast(1L))
     }
 
-    private fun log(message: String) = Log.i(TAG, message)
+    private fun log(message: String) {
+        if (BuildConfig.DEBUG) Log.i(TAG, message)
+    }
 
     companion object {
         private const val TAG = "BleSensor"

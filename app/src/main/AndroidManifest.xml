@@ -31,6 +31,10 @@
         android:name="android.hardware.location.gps"
         android:required="true" />
 
+    <queries>
+        <package android:name="com.augists.bikecomputer.debug" />
+    </queries>
+
     <application
         android:name=".BikeComputerApp"
         android:allowBackup="true"

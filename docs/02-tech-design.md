@@ -1,6 +1,6 @@
 # 02 · 技术方案
 
-对应 [20e8634](https://github.com/Augists/bike-computer/commit/20e8634)。功能范围与待验收项目见[产品进度](01-product-plan.md)。最初的方案比较、地图选型与上架清单可在[旧版设计文档](https://github.com/Augists/bike-computer/blob/20e8634/docs/02-tech-design.md)中查阅。
+对应 v1.0.0。功能范围与待验收项目见[产品进度](01-product-plan.md)。最初的方案比较、地图选型与上架清单可在[旧版设计文档](https://github.com/Augists/bike-computer/blob/20e8634/docs/02-tech-design.md)中查阅。
 
 ## 工程与数据流
 
@@ -73,8 +73,12 @@ BleSensorManager ─────── 外设 ───┘          ├→ Route
 ## 权限与构建
 
 - [Manifest](../app/src/main/AndroidManifest.xml) 声明位置、定位前台服务、通知、唤醒锁、联网和蓝牙权限。GPS 是必需硬件，BLE 可选。Android 12 起扫描和连接使用附近设备权限，旧系统另需定位授权。
-- 地图和在线规划的密钥从本地配置或环境变量写入 `BuildConfig`。避免提交本机配置，分发前检查服务端密钥使用限制。打包进应用的值可能被提取。
+- 仅 Debug 可将地图及在线规划密钥从本地配置或环境变量写入 BuildConfig。正式版两个字段固定为空。MapKeys 使用 Android Keystore 的 AES-GCM 密钥加密用户输入，将密文写入 noBackupFilesDir。地图、搜索和偏航重算读取运行时配置。应用内的诊断日志不会在正式版中输出定位点、导入文件头和 BLE 诊断详情。
 - Debug 和 Release 使用不同包名。Release 启用 R8 和资源压缩，签名取决于本机配置。命令见[构建与安装](../README.md#本地构建与安装)。
+
+## 同机迁移
+
+DebugTransferProvider 只编译进开发版，校验调用方包名和正式签名证书的 SHA-256 指纹。首次安装正式版后，在设置中主动导入。RideTransfer 用本地管道传输四张表的数据，在接收端按本机列定义绑定参数。导入使用单个事务，目标已有数据、开发版存在未结束记录或传输中断时拒绝写入。开发版原库保留。更换正式签名时需同步复核提供方的证书绑定。
 
 ## 回归测试
 

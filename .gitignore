@@ -14,6 +14,9 @@ local.properties
 *.class
 
 # ── Signing ─────────────────────────────────────────────
+*.p12
+*.pfx
+*.dpapi
 *.jks
 *.keystore
 keystore.properties

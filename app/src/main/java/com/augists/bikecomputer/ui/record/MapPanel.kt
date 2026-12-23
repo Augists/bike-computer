@@ -25,7 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.prefs.MapKeys
 import com.augists.bikecomputer.core.format.Formatters
 import com.augists.bikecomputer.core.map.TiandituStyle
 import com.augists.bikecomputer.service.UiRideState
@@ -83,7 +83,7 @@ internal fun MapPage(
                 .fillMaxWidth()
                 .background(c.surfaceMuted),
         ) {
-            if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
+            if (TiandituStyle.hasKey(MapKeys.tiles)) {
                 BaseMap(
                     modifier = Modifier.fillMaxSize(),
                     center = center,
@@ -130,7 +130,7 @@ internal fun MapPage(
             }
 
             // 右上角矢量 / 卫星底图一键切换胶囊
-            if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
+            if (TiandituStyle.hasKey(MapKeys.tiles)) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -155,7 +155,7 @@ internal fun MapPage(
             }
 
             // 右侧缩放 / 看全路线 / 归位控制组
-            if (TiandituStyle.hasKey(BuildConfig.TIANDITU_TK)) {
+            if (TiandituStyle.hasKey(MapKeys.tiles)) {
                 MapControlStack(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -280,12 +280,13 @@ private fun MapKeyHint() {
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "在 local.properties 里填写 tianditu.tk 后重新构建",
+                text = "可在设置中填写天地图服务端密钥",
                 color = c.textSecondary,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 8.dp),
             )
+            com.augists.bikecomputer.ui.settings.MapKeyButton()
         }
     }
 }

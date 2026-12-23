@@ -44,12 +44,10 @@ android {
         applicationId = "com.augists.bikecomputer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh", "en")
-        buildConfigField("String", "TIANDITU_TK", "\"$tiandituTk\"")
-        buildConfigField("String", "AMAP_WEB_KEY", "\"$amapWebKey\"")
         // 只保留手机使用的 ARM 架构：MapLibre 的原生库如果四种全打进去会让包体翻好几倍
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -71,6 +69,9 @@ android {
 
     buildTypes {
         release {
+            // 分发包不嵌入开发者的地图密钥。
+            buildConfigField("String", "TIANDITU_TK", "\"\"")
+            buildConfigField("String", "AMAP_WEB_KEY", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             if (hasReleaseSigning) {
@@ -82,6 +83,8 @@ android {
             )
         }
         debug {
+            buildConfigField("String", "TIANDITU_TK", "\"$tiandituTk\"")
+            buildConfigField("String", "AMAP_WEB_KEY", "\"$amapWebKey\"")
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
@@ -159,4 +162,13 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// The distribution check deliberately fails on a missing signed artifact.
+tasks.register<Exec>("verifyRelease") {
+    group = "verification"
+    dependsOn("assembleRelease", "testDebugUnitTest", "lintRelease")
+    workingDir(rootProject.projectDir)
+    commandLine(System.getenv("PYTHON") ?: "python", "scripts/check-release.py")
+    doFirst { check(hasReleaseSigning) { "Release signing must be configured before distribution" } }
 }

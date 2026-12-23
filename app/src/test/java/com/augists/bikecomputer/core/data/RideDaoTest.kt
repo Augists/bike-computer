@@ -63,6 +63,29 @@ class RideDaoTest {
     )
 
     @Test
+    fun `迁移完整保留各表且中断回滚重复导入不覆盖`() = runBlocking {
+        val r = ride("test", 1234).copy(finished = true)
+        val points = listOf(point(r.id, 0), point(r.id, 1).copy(startsSegment = true, hrBpm = 123))
+        val lap = LapEntity(r.id, 1, 453.1, 60000, 5.3, 7.1)
+        val route = RouteEntity("route", "返程", 10.0, 3.0, 333, byteArrayOf(3, 5), true)
+        dao.upsertRide(r)
+        dao.insertPoints(points)
+        dao.insertLaps(listOf(lap))
+        dao.upsertRoute(route)
+        val bytes = java.io.ByteArrayOutputStream().also { RideTransfer.write(db, it) }.toByteArray()
+        db.clearAllTables()
+        assertTrue(runCatching { RideTransfer.read(db, bytes.copyOf(bytes.size - 4).inputStream()) }.isFailure)
+        assertNull(dao.getRide(r.id))
+        assertEquals(listOf(1, 2, 1, 1), RideTransfer.read(db, bytes.inputStream()))
+        assertEquals(r, dao.getRide(r.id))
+        assertEquals(points, dao.getPoints(r.id))
+        assertEquals(listOf(lap), dao.getLaps(r.id))
+        assertEquals(route, dao.activeRoute())
+        assertTrue(runCatching { RideTransfer.read(db, bytes.inputStream()) }.isFailure)
+        assertEquals(r, dao.getRide(r.id))
+    }
+
+    @Test
     fun `有轨迹筛选依据定位点而非里程且排除未完成记录`() = runBlocking {
         dao.upsertRide(ride("wheel", 1).copy(finished = true))
         dao.upsertRide(ride("gps", 2).copy(finished = true, distanceM = 0.0))

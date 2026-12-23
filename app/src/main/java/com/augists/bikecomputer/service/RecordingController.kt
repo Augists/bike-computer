@@ -3,7 +3,7 @@ package com.augists.bikecomputer.service
 import android.content.Context
 import android.os.SystemClock
 import androidx.room.withTransaction
-import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.prefs.MapKeys
 import com.augists.bikecomputer.core.ble.BleSensorManager
 import com.augists.bikecomputer.core.ble.BleSensorState
 import com.augists.bikecomputer.core.data.AppDatabase
@@ -23,7 +23,6 @@ import com.augists.bikecomputer.core.model.RideResult
 import com.augists.bikecomputer.core.model.RideSnapshot
 import com.augists.bikecomputer.core.nav.AmapRoutingProvider
 import com.augists.bikecomputer.core.nav.RerouteDecider
-import com.augists.bikecomputer.core.nav.RoutingProvider
 import com.augists.bikecomputer.core.prefs.AppSettings
 import com.augists.bikecomputer.core.prefs.SettingsRepository
 import com.augists.bikecomputer.core.recorder.RecorderEvent
@@ -157,7 +156,6 @@ class RecordingController private constructor(private val app: Context) {
 
     /** 偏航重算：走错路时自动重新规划到目的地 */
     private val rerouteDecider = RerouteDecider()
-    private var routingProvider: RoutingProvider? = null
     private var destinationLat: Double? = null
     private var destinationLon: Double? = null
     private var destinationName: String = ""
@@ -317,18 +315,12 @@ class RecordingController private constructor(private val app: Context) {
             destinationLon = points.last().lon
             destinationName = entity.name
             rerouteDecider.reset()
-            routingProvider = if (BuildConfig.AMAP_WEB_KEY.isNotBlank()) {
-                AmapRoutingProvider(BuildConfig.AMAP_WEB_KEY)
-            } else {
-                null
-            }
         } else {
             routeName = null
             routePoints = emptyList()
             routeTracker = null
             destinationLat = null
             destinationLon = null
-            routingProvider = null
         }
     }
 
@@ -388,7 +380,6 @@ class RecordingController private constructor(private val app: Context) {
                 liveTrackDirty = false
                 turnAnnouncer.reset()
                 rerouteDecider.reset()
-                routingProvider = null
                 destinationLat = null
                 destinationLon = null
                 voiceCoach?.shutdown()
@@ -535,7 +526,7 @@ class RecordingController private constructor(private val app: Context) {
 
                 // 走错路了就重新规划（有持续时间和冷却保护）
                 if (progress != null &&
-                    routingProvider != null &&
+                    MapKeys.routing.isNotBlank() &&
                     destinationLat != null &&
                     rerouteDecider.shouldReroute(progress.offRouteM, now)
                 ) {
@@ -598,12 +589,12 @@ class RecordingController private constructor(private val app: Context) {
      * 整个请求在独立协程里跑，失败就保持原路线。
      */
     private fun maybeReroute(fromLat: Double, fromLon: Double) {
-        val provider = routingProvider ?: return
+        val provider = AmapRoutingProvider(MapKeys.routing.takeIf { it.isNotBlank() } ?: return)
         val toLat = destinationLat ?: return
         val toLon = destinationLon ?: return
         if (rerouting) return
         rerouting = true
-        android.util.Log.i(TAG, "偏航重算：从 ($fromLat,$fromLon) 到 ($toLat,$toLon)")
+        android.util.Log.i(TAG, "开始偏航重算")
         scope.launch {
             try {
                 val newRoute = runCatching {

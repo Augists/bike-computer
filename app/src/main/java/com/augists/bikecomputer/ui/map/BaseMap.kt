@@ -18,7 +18,7 @@ import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.augists.bikecomputer.BuildConfig
+import com.augists.bikecomputer.core.prefs.MapKeys
 import com.augists.bikecomputer.core.data.trackSegmentRanges
 import com.augists.bikecomputer.core.map.TiandituStyle
 import com.augists.bikecomputer.ui.theme.BikeTheme
@@ -213,7 +213,8 @@ fun BaseMap(
     }
 
     // 监听日/夜模式与矢量/卫星底图切换并重建样式，确保底图压暗与轨迹/路线配色实时同步
-    LaunchedEffect(isNight, satellite) {
+    val tk = MapKeys.tiles
+    LaunchedEffect(isNight, satellite, tk) {
         style = null
         val routeColor = if (isNight) "#56A8FF" else "#0A58FF"
         val trackColor = if (isNight) "#FF9500" else "#FF4D00"
@@ -222,7 +223,6 @@ fun BaseMap(
         val endColor = if (isNight) "#FF5C63" else "#111315"
 
         mapView.getMapAsync { map ->
-            val tk = BuildConfig.TIANDITU_TK
             if (!TiandituStyle.hasKey(tk)) return@getMapAsync
             map.setStyle(
                 Style.Builder().fromJson(TiandituStyle.build(tk, nightMode = isNight, satellite = satellite)),
